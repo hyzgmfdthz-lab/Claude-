@@ -19,7 +19,7 @@
  */
 
 import { OPERATIONS } from './model.js';
-import { weekKey, weekStart, addDays } from './calendar.js';
+import { weekKey, weekStart, addDays, weekday } from './calendar.js';
 
 /** Schichten laut Betrieb (7,5 h je Schicht). */
 export const SHIFTS = [
@@ -110,6 +110,19 @@ function person(id, o = {}) {
      * @type {Record<string, boolean>}
      */
     weeks: {},
+    /**
+     * Explizit zugesagte Samstage dieser Person (ISO-Datum, muss ein
+     * Samstag sein). Nutzerentscheidung 13.10.2026: "Samstage gerne separat
+     * anwählbar machen ... pro Mitarbeiter anklickbar" - ersetzt die
+     * pauschale Wochen-Quote (`config.saturday.quota`) durch eine
+     * tagesgenaue, personenbezogene Auswahl. Ist fuer ein Datum
+     * mindestens eine Person eingetragen, zaehlt an diesem Samstag NUR die
+     * eingetragenen Personen (siehe `teamOn` unten) - ohne Eintrag an einem
+     * Datum bleibt es bei der alten Quote (Ruckfallebene fuer noch nicht
+     * umgestellte Staende).
+     * @type {string[]}
+     */
+    saturdays: [],
     /**
      * Von Hand gesetzte Schicht je Kalenderwoche (1 = frueh, 2 = spaet,
      * 3 = nacht). Nutzerauftrag (23.09.2026): "ich brauche noch die
@@ -316,7 +329,30 @@ export function teamOn(config, date) {
   const people = peopleOf(config);
   const present = [];
   const absent = [];
-  for (const p of people) (personPresent(p, date) ? present : absent).push(p);
+
+  /*
+   * Samstag mit personenbezogener Auswahl (`person.saturdays`, siehe
+   * Feldkommentar oben): Sobald fuer DIESES Datum mindestens eine Person
+   * eingetragen ist, besteht die Samstagsmannschaft NUR aus den
+   * eingetragenen Personen - unabhaengig von der normalen
+   * Wochenanwesenheit (`weeks`/`defaultActive`) und ohne die pauschale
+   * Quote. Ist fuer das Datum niemand eingetragen, gilt die alte
+   * Ruckfallebene (ganze wochenaktive Mannschaft, Quote greift separat in
+   * capacity.js) - damit bleiben noch nicht umgestellte Staende unveraendert.
+   */
+  const isSaturday = weekday(date) === 6;
+  const saturdayOptIns = isSaturday ? people.filter((p) => Array.isArray(p.saturdays) && p.saturdays.includes(date)) : [];
+  const saturdayExplicit = isSaturday && saturdayOptIns.length > 0;
+
+  if (saturdayExplicit) {
+    const optInIds = new Set(saturdayOptIns.map((p) => p.id));
+    for (const p of people) {
+      const opted = optInIds.has(p.id) && !absenceOn(p, date);
+      (opted ? present : absent).push(p);
+    }
+  } else {
+    for (const p of people) (personPresent(p, date) ? present : absent).push(p);
+  }
 
   /** @type {Record<string, {factor:number, heads:number, ids:string[]}>} */
   const byOp = {};
@@ -336,7 +372,7 @@ export function teamOn(config, date) {
       }
     }
   }
-  return { factor: round2(factor), heads: present.length, present, absent, byOp };
+  return { factor: round2(factor), heads: present.length, present, absent, byOp, saturdayExplicit };
 }
 
 /**

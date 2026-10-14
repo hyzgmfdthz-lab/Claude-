@@ -139,17 +139,6 @@ function gruppen(a, cfg) {
     { open: auf('plaetze'), onToggle: merke('plaetze'), count: 'der gemessene Engpass' }),
 
     fold('Regeln und Reserven', h('div',
-      slider('Aufträge gleichzeitig', cfg.projectLimits.maxParallelProjects, 0, 10, 1,
-        (v) => set({ projectLimits: { maxParallelProjects: v } }),
-        {
-          format: (v) => (v === 0 ? 'unbegrenzt' : String(v)),
-          hint: 'Wie viele Aufträge zeitgleich in der Abteilung laufen',
-        }),
-
-      slider('Mitarbeiter je Auftrag', cfg.projectLimits.maxWorkersPerProject, 1, 12, 1,
-        (v) => set({ projectLimits: { maxWorkersPerProject: v } }),
-        { hint: 'Wie viele gleichzeitig an einem Auftrag arbeiten' }),
-
       slider('Zubehör und Kleinarbeiten', Number(cfg.workforce.reserveHoursPerWeek) || 0, 0, 80, 5,
         (v) => set({ workforce: { reserveHoursPerWeek: v } }),
         {

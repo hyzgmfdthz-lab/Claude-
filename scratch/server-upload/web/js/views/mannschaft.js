@@ -403,7 +403,16 @@ async function ladeMannschaft(a, container) {
             })
             : h('strong.mono', p.id),
           p.role && h('div.small.faint', p.role),
-          p.absences?.length > 0 && h('div.small.muted', `${p.absences.length} Abwesenheit(en)`)),
+          p.absences?.length > 0 && h('div.small.muted', `${p.absences.length} Abwesenheit(en)`),
+          (() => {
+            const lastOp = imPlan.get(p.id)?.lastOp;
+            if (!lastOp?.length) return null;
+            const namen = lastOp.map((id) => t.operations.find((o) => o.id === id)?.name ?? id);
+            return h('div.small.muted', {
+              title: 'Arbeitsgang/-gänge, auf denen die Person zuletzt eingeteilt war – die '
+                + 'automatische Einteilung bevorzugt bei Gleichstand dieselbe Zuordnung.',
+            }, `zuletzt: ${namen.join(', ')}`);
+          })()),
       },
       {
         key: 'kind',
@@ -523,6 +532,7 @@ async function ladeMannschaft(a, container) {
         label: '',
         render: (p) => h('div.btn-row',
           h('button.btn.btn--sm', { onclick: () => abwesenheitDialog(a, t, p) }, 'Abwesenheit'),
+          h('button.btn.btn--sm', { onclick: () => samstageDialog(a, t, p) }, 'Samstage'),
           h('button.btn.btn--sm', { onclick: () => personDialog(a, p) }, 'Ändern')),
       },
     ];
@@ -688,6 +698,70 @@ function abwesenheitDialog(a, t, person) {
             if (!from || !to || to < from) { toast('Bitte einen gültigen Zeitraum wählen.', 'error'); return; }
             await schreibe([...(person.absences ?? []), { from, to, kind }]);
             toast('Abwesenheit eingetragen.', 'ok');
+          },
+        }, 'Eintragen'))),
+    actions: [],
+  });
+}
+
+/**
+ * Zugesagte Samstage einer Person – tagesgenau statt Wochenquote
+ * (Nutzerentscheidung 13.10.2026: "Samstage gerne separat anwählbar machen
+ * ... pro Mitarbeiter anklickbar"). Sobald fuer ein Datum mindestens eine
+ * Person eingetragen ist, zaehlt an diesem Samstag nur, wer eingetragen ist
+ * – die pauschale Quote greift dann fuer diese Person/dieses Datum nicht
+ * mehr (siehe engine/team.js teamOn).
+ */
+function samstageDialog(a, t, person) {
+  const liste = h('div');
+  let datum = a.analysis.planningDate;
+
+  const zeichne = (samstage) => {
+    const sortiert = [...samstage].sort();
+    liste.replaceChildren(sortiert.length === 0
+      ? h('div.empty', 'Keine Samstage eingetragen.')
+      : table([
+        { key: 'datum', label: 'Datum', render: (d) => fmt.date(d) },
+        {
+          key: 'weg',
+          label: '',
+          render: (d) => h('button.btn.btn--sm', {
+            onclick: async () => { await schreibe(sortiert.filter((x) => x !== d)); },
+          }, 'Löschen'),
+        },
+      ], sortiert, { compact: true }));
+  };
+
+  const schreibe = async (samstage) => {
+    const people = t.people.map((p) => (p.id === person.id ? { ...p, saturdays: samstage } : p));
+    await a.patchConfig({ workforce: { team: { people } } }, `Samstage ${person.id}`);
+    person.saturdays = samstage;
+    t.people = people;
+    zeichne(samstage);
+  };
+
+  zeichne(person.saturdays ?? []);
+  modal({
+    title: `Samstage ${person.id}`,
+    wide: true,
+    body: h('div',
+      h('div.small.muted', { style: { marginBottom: '10px' } },
+        'An diesen Samstagen arbeitet die Person. Ist für ein Datum mindestens eine Person '
+        + 'eingetragen, zählt an diesem Samstag nur, wer hier eingetragen ist – ohne Eintrag gilt '
+        + 'weiterhin die pauschale Quote unter „Stellschrauben“.'),
+      liste,
+      h('div.grid.grid--form', { style: { marginTop: '12px' } },
+        h('label.field', h('span', 'Datum (Samstag)'), h('input', {
+          type: 'date', value: datum, onchange: (e) => { datum = e.target.value; },
+        }))),
+      h('div.btn-row', { style: { marginTop: '8px' } },
+        h('button.btn.btn--primary', {
+          onclick: async () => {
+            if (!datum) { toast('Bitte ein Datum wählen.', 'error'); return; }
+            if (new Date(`${datum}T00:00:00Z`).getUTCDay() !== 6) { toast('Das gewählte Datum ist kein Samstag.', 'error'); return; }
+            if ((person.saturdays ?? []).includes(datum)) { toast('Dieser Samstag ist schon eingetragen.', 'error'); return; }
+            await schreibe([...(person.saturdays ?? []), datum]);
+            toast('Samstag eingetragen.', 'ok');
           },
         }, 'Eintragen'))),
     actions: [],

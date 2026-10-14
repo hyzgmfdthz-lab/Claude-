@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Armaturenbau MEGC – Produktionsplanung</title>
-<meta name="generator" content="Armaturenbau MEGC 1.0.0, Einzeldatei-Fassung vom 2026-09-30">
+<meta name="generator" content="Armaturenbau MEGC 1.0.0, Einzeldatei-Fassung vom 2026-10-14">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='18' fill='%2300727a'/><path d='M22 70V30h11v15h12V30h11v40H45V55H33v15z' fill='white'/></svg>">
 <style>
 /* ==================================================================
@@ -2888,17 +2888,6 @@ function gruppen(a, cfg) {
     { open: auf('plaetze'), onToggle: merke('plaetze'), count: 'der gemessene Engpass' }),
 
     fold('Regeln und Reserven', h('div',
-      slider('Aufträge gleichzeitig', cfg.projectLimits.maxParallelProjects, 0, 10, 1,
-        (v) => set({ projectLimits: { maxParallelProjects: v } }),
-        {
-          format: (v) => (v === 0 ? 'unbegrenzt' : String(v)),
-          hint: 'Wie viele Aufträge zeitgleich in der Abteilung laufen',
-        }),
-
-      slider('Mitarbeiter je Auftrag', cfg.projectLimits.maxWorkersPerProject, 1, 12, 1,
-        (v) => set({ projectLimits: { maxWorkersPerProject: v } }),
-        { hint: 'Wie viele gleichzeitig an einem Auftrag arbeiten' }),
-
       slider('Zubehör und Kleinarbeiten', Number(cfg.workforce.reserveHoursPerWeek) || 0, 0, 80, 5,
         (v) => set({ workforce: { reserveHoursPerWeek: v } }),
         {
@@ -7315,7 +7304,16 @@ async function ladeMannschaft(a, container) {
             })
             : h('strong.mono', p.id),
           p.role && h('div.small.faint', p.role),
-          p.absences?.length > 0 && h('div.small.muted', `${p.absences.length} Abwesenheit(en)`)),
+          p.absences?.length > 0 && h('div.small.muted', `${p.absences.length} Abwesenheit(en)`),
+          (() => {
+            const lastOp = imPlan.get(p.id)?.lastOp;
+            if (!lastOp?.length) return null;
+            const namen = lastOp.map((id) => t.operations.find((o) => o.id === id)?.name ?? id);
+            return h('div.small.muted', {
+              title: 'Arbeitsgang/-gänge, auf denen die Person zuletzt eingeteilt war – die '
+                + 'automatische Einteilung bevorzugt bei Gleichstand dieselbe Zuordnung.',
+            }, `zuletzt: ${namen.join(', ')}`);
+          })()),
       },
       {
         key: 'kind',
@@ -7435,6 +7433,7 @@ async function ladeMannschaft(a, container) {
         label: '',
         render: (p) => h('div.btn-row',
           h('button.btn.btn--sm', { onclick: () => abwesenheitDialog(a, t, p) }, 'Abwesenheit'),
+          h('button.btn.btn--sm', { onclick: () => samstageDialog(a, t, p) }, 'Samstage'),
           h('button.btn.btn--sm', { onclick: () => personDialog(a, p) }, 'Ändern')),
       },
     ];
@@ -7600,6 +7599,70 @@ function abwesenheitDialog(a, t, person) {
             if (!from || !to || to < from) { toast('Bitte einen gültigen Zeitraum wählen.', 'error'); return; }
             await schreibe([...(person.absences ?? []), { from, to, kind }]);
             toast('Abwesenheit eingetragen.', 'ok');
+          },
+        }, 'Eintragen'))),
+    actions: [],
+  });
+}
+
+/**
+ * Zugesagte Samstage einer Person – tagesgenau statt Wochenquote
+ * (Nutzerentscheidung 13.10.2026: "Samstage gerne separat anwählbar machen
+ * ... pro Mitarbeiter anklickbar"). Sobald fuer ein Datum mindestens eine
+ * Person eingetragen ist, zaehlt an diesem Samstag nur, wer eingetragen ist
+ * – die pauschale Quote greift dann fuer diese Person/dieses Datum nicht
+ * mehr (siehe engine/team.js teamOn).
+ */
+function samstageDialog(a, t, person) {
+  const liste = h('div');
+  let datum = a.analysis.planningDate;
+
+  const zeichne = (samstage) => {
+    const sortiert = [...samstage].sort();
+    liste.replaceChildren(sortiert.length === 0
+      ? h('div.empty', 'Keine Samstage eingetragen.')
+      : table([
+        { key: 'datum', label: 'Datum', render: (d) => fmt.date(d) },
+        {
+          key: 'weg',
+          label: '',
+          render: (d) => h('button.btn.btn--sm', {
+            onclick: async () => { await schreibe(sortiert.filter((x) => x !== d)); },
+          }, 'Löschen'),
+        },
+      ], sortiert, { compact: true }));
+  };
+
+  const schreibe = async (samstage) => {
+    const people = t.people.map((p) => (p.id === person.id ? { ...p, saturdays: samstage } : p));
+    await a.patchConfig({ workforce: { team: { people } } }, `Samstage ${person.id}`);
+    person.saturdays = samstage;
+    t.people = people;
+    zeichne(samstage);
+  };
+
+  zeichne(person.saturdays ?? []);
+  modal({
+    title: `Samstage ${person.id}`,
+    wide: true,
+    body: h('div',
+      h('div.small.muted', { style: { marginBottom: '10px' } },
+        'An diesen Samstagen arbeitet die Person. Ist für ein Datum mindestens eine Person '
+        + 'eingetragen, zählt an diesem Samstag nur, wer hier eingetragen ist – ohne Eintrag gilt '
+        + 'weiterhin die pauschale Quote unter „Stellschrauben“.'),
+      liste,
+      h('div.grid.grid--form', { style: { marginTop: '12px' } },
+        h('label.field', h('span', 'Datum (Samstag)'), h('input', {
+          type: 'date', value: datum, onchange: (e) => { datum = e.target.value; },
+        }))),
+      h('div.btn-row', { style: { marginTop: '8px' } },
+        h('button.btn.btn--primary', {
+          onclick: async () => {
+            if (!datum) { toast('Bitte ein Datum wählen.', 'error'); return; }
+            if (new Date(`${datum}T00:00:00Z`).getUTCDay() !== 6) { toast('Das gewählte Datum ist kein Samstag.', 'error'); return; }
+            if ((person.saturdays ?? []).includes(datum)) { toast('Dieser Samstag ist schon eingetragen.', 'error'); return; }
+            await schreibe([...(person.saturdays ?? []), datum]);
+            toast('Samstag eingetragen.', 'ok');
           },
         }, 'Eintragen'))),
     actions: [],
@@ -8982,7 +9045,6 @@ async function showState(a, head) {
         { k: 'Belegungszeit je Tag', v: `${s.config?.resources?.operatingHoursPerDay ?? '–'} h` },
         { k: 'Orbitalschweißer', v: s.config?.resources?.welders?.default ?? '–' },
         { k: 'Heftplätze', v: s.config?.resources?.heftPlaces ?? '–' },
-        { k: 'Aufträge gleichzeitig', v: s.config?.projectLimits?.maxParallelProjects ?? '–' },
         { k: 'Produktivität', v: fmt.pct((s.config?.productivity?.global ?? 0) * 100, 0) },
       ], { compact: true }),
       h('div.btn-row', { style: { marginTop: '12px' } },
@@ -9394,15 +9456,6 @@ function render(a) {
             weeklyCount(cfg) > 0 && h('div.small.faint', { style: { marginTop: '6px' } },
               `Aus der bisherigen Excel-Planung sind noch Wochenwerte für ${weeklyCount(cfg)} Kalenderwochen `
               + 'hinterlegt. Sie werden nur noch als Vergleich in der Mannschaft angezeigt.'),
-            h('div.grid.grid--form', { style: { marginTop: '10px' } },
-              field('Mitarbeiter je Auftrag', cfg.projectLimits.maxWorkersPerProject, (v) => set({ projectLimits: { maxWorkersPerProject: v } }), {
-                type: 'number', min: 0, hint: '0 = keine Begrenzung. Erfahrungswert 3–4.',
-                validate: cfg.projectLimits.maxWorkersPerProjectValidated === false,
-              }),
-              field('Aufträge gleichzeitig', cfg.projectLimits.maxParallelProjects, (v) => set({ projectLimits: { maxParallelProjects: v } }), {
-                type: 'number', min: 0, hint: '0 = ergibt sich aus Personal und Ressourcen.',
-                validate: cfg.projectLimits.maxParallelProjectsValidated === false,
-              })),
             h('hr.sep'),
             h('div.card__title', 'Einarbeitung neuer Kräfte',
               cfg.workforce.rampUp.validated === false && validateTag('Prozentwerte sind noch festzulegen.')),
@@ -9438,12 +9491,6 @@ function render(a) {
                     ? `Achtung: In ${weeklyCount(cfg)} Kalenderwochen sind abweichende Wochenwerte hinterlegt – diese haben Vorrang.`
                     : 'Gilt für alle Wochen ohne eigenen Eintrag.',
                 }),
-              field('Mitarbeiter je Auftrag', cfg.projectLimits.maxWorkersPerProject, (v) => set({ projectLimits: { maxWorkersPerProject: v } }), {
-                type: 'number', min: 0, hint: '0 = keine Begrenzung. Erfahrungswert 3–4.',
-              }),
-              field('Aufträge gleichzeitig', cfg.projectLimits.maxParallelProjects, (v) => set({ projectLimits: { maxParallelProjects: v } }), {
-                type: 'number', min: 0, hint: '0 = ergibt sich aus Personal und Ressourcen.',
-              }),
               field('Neueinstellungen höchstens', cfg.workforce.maxNewHires, (v) => set({ workforce: { maxNewHires: v } }), { type: 'number', min: 0 })),
             weeklyCount(cfg) > 0 && h('div.note.note--info', { style: { marginTop: '4px' } },
               h('strong', 'Wochenweise Besetzung aktiv: '),
@@ -9649,12 +9696,13 @@ function advanced(a, cfg, an, set) {
       { sub: 'Klicken Sie einzelne Tage an, um die Anwesenheit abweichend von der Regel zu setzen.' }),
 
     h('div.grid.grid--2',
-      card('Vorlaufzeiten und Material', h('div.grid.grid--form',
-        field('Material verfügbar (Wochen vor Fertigstellung)', cfg.leadTimes.materialWeeks, (v) => set({ leadTimes: { materialWeeks: v } }), { type: 'number', min: 0, step: '0.5' }),
-        ...a.state.catalog.projectTypes.map((t) => field(`Projektstart ${t.name} (Wochen vorher)`,
-          cfg.leadTimes.startWeeks[t.id] ?? 0,
-          (v) => set({ leadTimes: { startWeeks: { ...cfg.leadTimes.startWeeks, [t.id]: v } } }),
-          { type: 'number', min: 0, step: '0.5' })))),
+      card('Vorlaufzeiten und Material', h('div',
+        h('div.small.muted', { style: { marginBottom: '10px' } },
+          'Die Startfreigabe richtet sich nur noch nach der Materialverfügbarkeit (Nutzerentscheidung '
+          + '13.10.2026) – ein zusätzlicher Vorlauf je Auftragsart wird nicht mehr angewendet.'),
+        h('div.grid.grid--form',
+          field('Material verfügbar (Wochen vor Fertigstellung, falls kein Datum hinterlegt ist)',
+            cfg.leadTimes.materialWeeks, (v) => set({ leadTimes: { materialWeeks: v } }), { type: 'number', min: 0, step: '0.5' })))),
 
       card('Heften und Orbitalschweißen', h('div',
         h('div.grid.grid--form',
@@ -16321,30 +16369,13 @@ function defaultPlaces() {
       },
     },
     /*
-     * Orbital Kehlnaht/Stumpfnaht (Nutzerauftrag 24.09.2026): "die 2 MA
-     * gehen notfalls als Helfer bei einem anderen Arbeitsgang
-     * unterstützen". Wirkt in der Rechnung nur, wenn die MASCHINEN die
-     * Grenze sind (nicht wenn Schweißer fehlen - siehe capacity.js).
-     * Ein Helfer kann Rohrstücke ruesten/entnehmen, waehrend der
-     * Schweißer nur schweißt - Wert probeweise wie bei Hydro
-     * uebernommen (validated: false, noch zu bestaetigen).
+     * Orbital Kehlnaht/Stumpfnaht: KEINE Aushilfe-Moeglichkeit
+     * (Nutzerentscheidung 13.10.2026, ausdruecklich zum frueheren Vorschlag
+     * "Rohrstücke rüsten/entnehmen": "keine Hilfe"). Anders als 24.09.2026
+     * zunaechst angenommen - bewusst ohne aushilfe-Feld, wie bei Beizen.
      */
-    ORBITAL_KEHLNAHT: {
-      aushilfe: {
-        max: 1, leistung: 0.5, stundenfaktor: 1, validated: false,
-        label: 'Rohrstücke rüsten/entnehmen',
-        text: 'Ein Mitarbeiter rüstet Rohrstücke und arbeitet dem Schweißer zu (Wert vorläufig von '
-          + 'der Hydroprüfung übernommen, noch zu bestätigen).',
-      },
-    },
-    ORBITAL_STUMPFNAHT: {
-      aushilfe: {
-        max: 1, leistung: 0.5, stundenfaktor: 1, validated: false,
-        label: 'Rohrstücke rüsten/entnehmen',
-        text: 'Ein Mitarbeiter rüstet Rohrstücke und arbeitet dem Schweißer zu (Wert vorläufig von '
-          + 'der Hydroprüfung übernommen, noch zu bestätigen).',
-      },
-    },
+    ORBITAL_KEHLNAHT: {},
+    ORBITAL_STUMPFNAHT: {},
     /*
      * Doppelklemmring-Vormontage: zwei Plaetze, JE EINE Person - nicht
      * "je zwei Personen" (das waere doppelte Kapazitaet, die es nicht
@@ -16795,7 +16826,10 @@ function defaultConfig() {
       minLeadHours: 5,
       targetLeadHours: 7.5,
       maxLeadHours: 10,
-      enforceMaxLead: true,
+      // Nutzerentscheidung 13.10.2026 ("Nichts bremsen ... Vorlauf kann auch
+      // bei 100 Stunden liegen, sollte keine Probleme geben"): keine
+      // Bremse mehr nach oben, nur das Mindestmass (5h) zaehlt noch.
+      enforceMaxLead: false,
     },
 
     projectLimits: {
@@ -16807,7 +16841,9 @@ function defaultConfig() {
     },
 
     sequencing: {
-      rule: 'PRIORITY_DUE',
+      // Nutzerentscheidung 13.10.2026: "Lass die Prioritäten raus, Reihenfolge
+      // gibt vor" -> fruehester Termin zuerst (EDD), keine Prioritaetsstufen mehr.
+      rule: 'EDD',
       respectLocked: true,
     },
 
@@ -16859,7 +16895,7 @@ __defs["engine/capacity.js"] = function (__exports, __req) {
  */
 
 const { OPERATIONS, OPERATION_BY_ID, round2 } = __req("engine/model.js");
-const { teamOn, skillShares, mentoringHoursOfTeam, personEffectiveFactor } = __req("engine/team.js");
+const { teamOn, skillShares, mentoringHoursOfTeam, personEffectiveFactor, peopleOf } = __req("engine/team.js");
 const { weekday, weekKey, diffDays, mondayOf } = __req("engine/calendar.js");
 
 /** @type {{REGULAR:'REGULAR', SATURDAY:'SATURDAY', OFF:'OFF'}} */
@@ -16957,6 +16993,10 @@ function weeklyOverride(config, date) {
  */
 function saturdayActive(config, date) {
   if (weekday(date) !== 6) return false;
+  // Personenbezogene Auswahl (siehe team.js): sobald jemand fuer dieses
+  // Datum eingetragen ist, ist der Samstag aktiv - unabhaengig vom
+  // woechentlichen Schalter unten.
+  if (peopleOf(config).some((p) => Array.isArray(p.saturdays) && p.saturdays.includes(date))) return true;
   const cfg = config.saturday ?? {};
   const w = cfg.weeks?.[weekKey(date)];
   if (w && typeof w.enabled === 'boolean') return w.enabled;
@@ -17119,6 +17159,8 @@ function headcountFor(config, date) {
     teamAbsent: team ? team.absent.map((p) => p.id) : null,
     nominal: Math.max(0, base - absent) + tempsNominal + hiresNominal,
     effective: round2(effective),
+    /** Samstag mit personenbezogener Auswahl statt Quote (siehe team.js teamOn) */
+    saturdayExplicit: !!team?.saturdayExplicit,
   };
 }
 
@@ -17360,7 +17402,10 @@ function weldersFor(config, date, kind) {
     const idSet = new Set([...kehl, ...stumpf]);
     const n2 = on.present.filter((p) => idSet.has(p.id))
       .reduce((a, p) => a + personEffectiveFactor(config, p, date), 0);
-    return kind === DAY_KIND.SATURDAY ? round2(n2 * saturdayQuota(config, date)) : round2(n2);
+    // Bei personenbezogener Samstagsauswahl steckt die Auswahl schon in
+    // `on.present` - keine zusaetzliche Quote mehr draufrechnen.
+    if (kind === DAY_KIND.SATURDAY && !on.saturdayExplicit) return round2(n2 * saturdayQuota(config, date));
+    return round2(n2);
   }
   let n;
   if (w.byDate && Object.prototype.hasOwnProperty.call(w.byDate, date)) n = Number(w.byDate[date]);
@@ -17423,11 +17468,18 @@ function poolHoursFor(config, date) {
   let headsForPool;
   if (kind === DAY_KIND.SATURDAY) {
     hoursPerEmployee = Number(config.workTime?.saturdayHours ?? 6);
-    const w = config.saturday?.weeks?.[weekKey(date)];
-    if (w && w.headcountOverride != null && w.headcountOverride !== '') {
-      headsForPool = Number(w.headcountOverride);
+    if (hc.saturdayExplicit) {
+      // Personenbezogene Auswahl: `hc.effective` zaehlt bereits nur die
+      // fuer dieses Datum eingetragenen Personen - keine Quote, kein
+      // woechentlicher Override mehr davor.
+      headsForPool = hc.effective;
     } else {
-      headsForPool = hc.effective * saturdayQuota(config, date);
+      const w = config.saturday?.weeks?.[weekKey(date)];
+      if (w && w.headcountOverride != null && w.headcountOverride !== '') {
+        headsForPool = Number(w.headcountOverride);
+      } else {
+        headsForPool = hc.effective * saturdayQuota(config, date);
+      }
     }
   } else {
     hoursPerEmployee = regularPerDay + overtimePerDay;
@@ -17761,7 +17813,7 @@ function dayCapacity(config, date) {
       hydroStations: res.hydroStations == null || res.hydroStations === '' ? null : Number(res.hydroStations),
       noboPresent: nobo,
       hydroOpen,
-      saturdayQuota: kind === DAY_KIND.SATURDAY ? saturdayQuota(config, date) : null,
+      saturdayQuota: (kind === DAY_KIND.SATURDAY && !hc.saturdayExplicit) ? saturdayQuota(config, date) : null,
     },
   };
 }
@@ -18111,23 +18163,27 @@ function clampHours(n) {
 
 /**
  * Ermittelt die fruheste Startfreigabe eines Projektes.
+ *
+ * Nutzerentscheidung 13.10.2026: "Bitte nur die Materialverfügbarkeit nehmen
+ * wie beschrieben. 6 Wochen wenn keine Angabe gemacht wurde" - der fruehere,
+ * zusaetzliche Vorlauf-vor-Termin je Auftragsart (`leadTimes.startWeeks`)
+ * gilt nicht mehr als Freigabeschranke. `startGate`/`startWeeks` bleiben im
+ * Ergebnis erhalten (Projekt.earliestStart wird weiter berechnet, falls an
+ * anderer Stelle informativ gebraucht), sie bestimmen aber `release` nicht
+ * mehr - einzige Schranke ist das Material.
  * @param {any} project @param {any} config
  */
 function releaseInfo(project, config) {
   const due = project.dueDate;
   const lead = config.leadTimes ?? {};
   const startWeeks = Number(lead.startWeeks?.[project.projectType] ?? 3);
-  const materialWeeks = Number(lead.materialWeeks ?? 4);
+  const materialWeeks = Number(lead.materialWeeks ?? 6);
 
   const startGate = project.earliestStart || (due ? addWeeks(due, -startWeeks) : null);
   const materialGate = project.materialAvailableFrom || (due ? addWeeks(due, -materialWeeks) : null);
 
-  let release = startGate;
-  let driver = 'RELEASE';
-  if (materialGate && (!release || cmpDate(materialGate, release) > 0)) {
-    release = materialGate;
-    driver = 'MATERIAL';
-  }
+  const release = materialGate;
+  const driver = 'MATERIAL';
   return { release, startGate, materialGate, driver, startWeeks, materialWeeks };
 }
 
@@ -18951,8 +19007,14 @@ function buildProjectResult(st, config, horizonEnd) {
     /**
      * Geht die Verspaetung auf Material zurueck? Dann hilft weder Personal
      * noch Schichtbetrieb - das muss getrennt ausgewiesen werden.
+     *
+     * Seit der Freigabe nur noch ueber die Materialverfuegbarkeit laeuft
+     * (13.10.2026), ist `release.driver` immer 'MATERIAL' und damit kein
+     * unterscheidendes Signal mehr - sonst waere JEDE Verspaetung
+     * faelschlich als Materialproblem ausgewiesen. Massgeblich ist nur noch
+     * die ausdrueckliche Fehlteile-Kennzeichnung am Projekt.
      */
-    lateByMaterial: lateDays > 0 && (st.project.missingParts === true || st.release.driver === 'MATERIAL'),
+    lateByMaterial: lateDays > 0 && st.project.missingParts === true,
     startGate: st.release.startGate,
     templateKey: st.templateKey,
     missingTemplate: st.missingTemplate,
@@ -22688,7 +22750,7 @@ __defs["engine/team.js"] = function (__exports, __req) {
  */
 
 const { OPERATIONS } = __req("engine/model.js");
-const { weekKey, weekStart, addDays } = __req("engine/calendar.js");
+const { weekKey, weekStart, addDays, weekday } = __req("engine/calendar.js");
 
 /** Schichten laut Betrieb (7,5 h je Schicht). */
 const SHIFTS = [
@@ -22779,6 +22841,19 @@ function person(id, o = {}) {
      * @type {Record<string, boolean>}
      */
     weeks: {},
+    /**
+     * Explizit zugesagte Samstage dieser Person (ISO-Datum, muss ein
+     * Samstag sein). Nutzerentscheidung 13.10.2026: "Samstage gerne separat
+     * anwählbar machen ... pro Mitarbeiter anklickbar" - ersetzt die
+     * pauschale Wochen-Quote (`config.saturday.quota`) durch eine
+     * tagesgenaue, personenbezogene Auswahl. Ist fuer ein Datum
+     * mindestens eine Person eingetragen, zaehlt an diesem Samstag NUR die
+     * eingetragenen Personen (siehe `teamOn` unten) - ohne Eintrag an einem
+     * Datum bleibt es bei der alten Quote (Ruckfallebene fuer noch nicht
+     * umgestellte Staende).
+     * @type {string[]}
+     */
+    saturdays: [],
     /**
      * Von Hand gesetzte Schicht je Kalenderwoche (1 = frueh, 2 = spaet,
      * 3 = nacht). Nutzerauftrag (23.09.2026): "ich brauche noch die
@@ -22985,7 +23060,30 @@ function teamOn(config, date) {
   const people = peopleOf(config);
   const present = [];
   const absent = [];
-  for (const p of people) (personPresent(p, date) ? present : absent).push(p);
+
+  /*
+   * Samstag mit personenbezogener Auswahl (`person.saturdays`, siehe
+   * Feldkommentar oben): Sobald fuer DIESES Datum mindestens eine Person
+   * eingetragen ist, besteht die Samstagsmannschaft NUR aus den
+   * eingetragenen Personen - unabhaengig von der normalen
+   * Wochenanwesenheit (`weeks`/`defaultActive`) und ohne die pauschale
+   * Quote. Ist fuer das Datum niemand eingetragen, gilt die alte
+   * Ruckfallebene (ganze wochenaktive Mannschaft, Quote greift separat in
+   * capacity.js) - damit bleiben noch nicht umgestellte Staende unveraendert.
+   */
+  const isSaturday = weekday(date) === 6;
+  const saturdayOptIns = isSaturday ? people.filter((p) => Array.isArray(p.saturdays) && p.saturdays.includes(date)) : [];
+  const saturdayExplicit = isSaturday && saturdayOptIns.length > 0;
+
+  if (saturdayExplicit) {
+    const optInIds = new Set(saturdayOptIns.map((p) => p.id));
+    for (const p of people) {
+      const opted = optInIds.has(p.id) && !absenceOn(p, date);
+      (opted ? present : absent).push(p);
+    }
+  } else {
+    for (const p of people) (personPresent(p, date) ? present : absent).push(p);
+  }
 
   /** @type {Record<string, {factor:number, heads:number, ids:string[]}>} */
   const byOp = {};
@@ -23005,7 +23103,7 @@ function teamOn(config, date) {
       }
     }
   }
-  return { factor: round2(factor), heads: present.length, present, absent, byOp };
+  return { factor: round2(factor), heads: present.length, present, absent, byOp, saturdayExplicit };
 }
 
 /**
@@ -24987,9 +25085,24 @@ function assignPeople(result, config, range = {}, extra = {}) {
       hours: 0, byOp: {}, byWeek: {}, absentDays: 0,
       /** Anwesend, aber ohne Arbeit - und warum */
       idleDays: 0, idleReasons: {},
+      /** Zuletzt gemeldete(r) Arbeitsgang/-gaenge (siehe letzterArbeitsgang unten) */
+      lastOp: null,
     };
   }
   let offen = 0;
+
+  /*
+   * Kontinuitaet (Nutzerentscheidung 13.10.2026: "Halt dich an die zuletzt
+   * gemeldeten Arbeitsschritte pro MA"): je Person die Arbeitsgaenge des
+   * letzten Tages, an dem sie tatsaechlich eingeteilt war - als
+   * TIE-BREAK innerhalb der bestehenden Auslastungs-Sortierung (siehe
+   * `koennen.sort` weiter unten), NICHT als Ersatz fuer die
+   * Auslastungsgerechtigkeit. Dauerhaft ueber den ganzen Zeitraum gefuehrt,
+   * damit auch nach einer Abwesenheit noch der letzte ECHTE Arbeitstag
+   * zaehlt, nicht der luckenlose "gestern".
+   * @type {Map<string, Set<string>>}
+   */
+  const letzterArbeitsgang = new Map();
 
   const capOf = new Map(result.daySeries.map((d) => [d.date, d]));
   /*
@@ -25325,9 +25438,24 @@ function assignPeople(result, config, range = {}, extra = {}) {
             const lx = byPerson[x.id].hours / Math.max(0.1, byPerson[x.id].factor);
             const ly = byPerson[y.id].hours / Math.max(0.1, byPerson[y.id].factor);
             if (Math.abs(lx - ly) > 0.01) return lx - ly;
-            // Bei Gleichstand: lieber weiterarbeiten als den Platz wechseln
-            const wx = drauf.has(x.id) ? 0 : (heuteAn[x.id] ? 2 : 1);
-            const wy = drauf.has(y.id) ? 0 : (heuteAn[y.id] ? 2 : 1);
+            /*
+             * Bei Gleichstand: lieber weiterarbeiten als den Platz wechseln
+             * (Rang 0), sonst wer diesen Arbeitsgang zuletzt gemeldet hat
+             * (heute woanders oder am letzten echten Arbeitstag - Rang 1,
+             * Nutzerentscheidung 13.10.2026), danach wer heute noch gar
+             * nichts hat (Rang 2), zuletzt wer heute schon etwas ANDERES
+             * macht (Rang 3).
+             */
+            const machtSchon = (id, opId) => heuteAn[id]?.includes(opId)
+              || (!heuteAn[id]?.length && !!letzterArbeitsgang.get(id)?.has(opId));
+            const rang = (id) => {
+              if (drauf.has(id)) return 0;
+              if (machtSchon(id, a.opId)) return 1;
+              if (!heuteAn[id]?.length) return 2;
+              return 3;
+            };
+            const wx = rang(x.id);
+            const wy = rang(y.id);
             if (wx !== wy) return wx - wy;
             return x.id < y.id ? -1 : 1;
           });
@@ -25653,6 +25781,13 @@ function assignPeople(result, config, range = {}, extra = {}) {
       byPerson[p.id].idleReasons[grund] = (byPerson[p.id].idleReasons[grund] ?? 0) + 1;
     }
 
+    // Kontinuitaet fortschreiben: wer heute tatsaechlich eingeteilt war,
+    // bekommt seine heutigen Arbeitsgaenge als neuen "zuletzt"-Stand -
+    // Abwesende und Leerlauf-Tage aendern ihn nicht (siehe letzterArbeitsgang oben).
+    for (const [personId, opIds] of Object.entries(heuteAn)) {
+      if (opIds.length > 0) letzterArbeitsgang.set(personId, new Set(opIds));
+    }
+
     tage.push({
       date,
       weekKey: weekKey(date),
@@ -25664,6 +25799,12 @@ function assignPeople(result, config, range = {}, extra = {}) {
       schichten: schichtVon,
       absent: people.filter((p) => !personPresent(p, date)).map((p) => ({ id: p.id, kind: absenceOn(p, date)?.kind ?? '' })),
     });
+  }
+
+  // Zuletzt gemeldete Arbeitsgaenge je Person - fuer die Anzeige in der
+  // Qualifikationsmatrix (Nutzerentscheidung 13.10.2026).
+  for (const [personId, opIds] of letzterArbeitsgang) {
+    if (byPerson[personId]) byPerson[personId].lastOp = [...opIds];
   }
 
   /** Gesamtstunden je Ablehnungsgrund - schneller Ueberblick vor den Einzelfaellen */

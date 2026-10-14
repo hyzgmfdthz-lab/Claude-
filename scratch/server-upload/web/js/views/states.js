@@ -322,7 +322,6 @@ async function showState(a, head) {
         { k: 'Belegungszeit je Tag', v: `${s.config?.resources?.operatingHoursPerDay ?? '–'} h` },
         { k: 'Orbitalschweißer', v: s.config?.resources?.welders?.default ?? '–' },
         { k: 'Heftplätze', v: s.config?.resources?.heftPlaces ?? '–' },
-        { k: 'Aufträge gleichzeitig', v: s.config?.projectLimits?.maxParallelProjects ?? '–' },
         { k: 'Produktivität', v: fmt.pct((s.config?.productivity?.global ?? 0) * 100, 0) },
       ], { compact: true }),
       h('div.btn-row', { style: { marginTop: '12px' } },

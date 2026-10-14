@@ -280,15 +280,18 @@ test('Mindestvorsprung wird tagesgenau eingehalten', () => {
  * Termine, Reihenfolge, Vorlaufzeiten
  * ------------------------------------------------------------------ */
 
-test('Vorlaufzeiten: Neubau startet 3 Wochen, Umbau 4 Wochen vor Fertigstellung (§31/§32)', () => {
+test('Freigabe folgt nur noch der Materialverfügbarkeit, der Vorlauf je Auftragsart bindet nicht mehr (Nutzerentscheidung 13.10.2026)', () => {
   const c = testConfig({ leadTimes: { materialWeeks: 4, startWeeks: { NEUBAU: 3, UMBAU: 4, WKP: 4, REPARATUR: 2, SONDER: 4 } } });
   const neubau = releaseInfo({ projectType: 'NEUBAU', dueDate: '2026-10-02' }, c);
   const umbau = releaseInfo({ projectType: 'UMBAU', dueDate: '2026-10-02' }, c);
+  // startGate wird weiterhin berechnet (informativ), bestimmt `release` aber nicht mehr.
   assert.equal(neubau.startGate, '2026-09-11');
   assert.equal(neubau.materialGate, '2026-09-04');
-  assert.equal(neubau.release, '2026-09-11'); // Startregel bindet
+  assert.equal(neubau.release, '2026-09-04');
+  assert.equal(neubau.driver, 'MATERIAL');
   assert.equal(umbau.startGate, '2026-09-04');
   assert.equal(umbau.release, '2026-09-04');
+  assert.equal(umbau.driver, 'MATERIAL');
 });
 
 test('Material erst T-4 Wochen: früherer Projektstart wird verhindert (§30)', () => {

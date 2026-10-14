@@ -267,11 +267,14 @@ test('Zusätzlicher Arbeitsplatz wird nur vorgeschlagen, wo es ihn geben kann', 
    * drei genannten Plätze konkret vorgeschlagen wird, hängt vom
    * tagesgenauen Engpass ab und hat sich durch die Aufteilung des
    * Orbitalschweissens in Kehlnaht/Stumpfnaht verschoben, Nutzerauftrag
-   * 23.09.2026). Fuer Biegen und Beizen steht ausdruecklich kein zweiter
-   * Platz zur Verfuegung - sie duerfen hier nicht auftauchen.
+   * 23.09.2026, sowie durch die Umstellung der Reihenfolge auf EDD,
+   * Nutzerentscheidung 13.10.2026 - seitdem zeigt sich an diesem Datenstand
+   * zusaetzlich der ebenfalls ausdruecklich moegliche dritte Pruefstand bei
+   * der Endkontrolle). Fuer Biegen und Beizen steht ausdruecklich kein
+   * zweiter Platz zur Verfuegung - sie duerfen hier nicht auftauchen.
    */
   assert.deepEqual(plaetze.map((m) => m.type).sort(),
-    ['PLACE_AV', 'PLACE_ENTGRATEN', 'PLACE_SAEGEN', 'PLACE_VORMONTAGE']);
+    ['PLACE_AV', 'PLACE_ENDKONTROLLE', 'PLACE_ENTGRATEN', 'PLACE_SAEGEN', 'PLACE_VORMONTAGE']);
   const saege = plaetze.find((m) => m.type === 'PLACE_SAEGEN');
   assert.ok(saege.label.includes('Sägen'));
   assert.ok(saege.savedLateDays > 0, 'der zweite Sägeplatz muss Verspätung abbauen');

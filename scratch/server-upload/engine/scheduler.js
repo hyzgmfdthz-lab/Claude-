@@ -42,23 +42,27 @@ function clampHours(n) {
 
 /**
  * Ermittelt die fruheste Startfreigabe eines Projektes.
+ *
+ * Nutzerentscheidung 13.10.2026: "Bitte nur die Materialverfügbarkeit nehmen
+ * wie beschrieben. 6 Wochen wenn keine Angabe gemacht wurde" - der fruehere,
+ * zusaetzliche Vorlauf-vor-Termin je Auftragsart (`leadTimes.startWeeks`)
+ * gilt nicht mehr als Freigabeschranke. `startGate`/`startWeeks` bleiben im
+ * Ergebnis erhalten (Projekt.earliestStart wird weiter berechnet, falls an
+ * anderer Stelle informativ gebraucht), sie bestimmen aber `release` nicht
+ * mehr - einzige Schranke ist das Material.
  * @param {any} project @param {any} config
  */
 export function releaseInfo(project, config) {
   const due = project.dueDate;
   const lead = config.leadTimes ?? {};
   const startWeeks = Number(lead.startWeeks?.[project.projectType] ?? 3);
-  const materialWeeks = Number(lead.materialWeeks ?? 4);
+  const materialWeeks = Number(lead.materialWeeks ?? 6);
 
   const startGate = project.earliestStart || (due ? addWeeks(due, -startWeeks) : null);
   const materialGate = project.materialAvailableFrom || (due ? addWeeks(due, -materialWeeks) : null);
 
-  let release = startGate;
-  let driver = 'RELEASE';
-  if (materialGate && (!release || cmpDate(materialGate, release) > 0)) {
-    release = materialGate;
-    driver = 'MATERIAL';
-  }
+  const release = materialGate;
+  const driver = 'MATERIAL';
   return { release, startGate, materialGate, driver, startWeeks, materialWeeks };
 }
 
@@ -882,8 +886,14 @@ function buildProjectResult(st, config, horizonEnd) {
     /**
      * Geht die Verspaetung auf Material zurueck? Dann hilft weder Personal
      * noch Schichtbetrieb - das muss getrennt ausgewiesen werden.
+     *
+     * Seit der Freigabe nur noch ueber die Materialverfuegbarkeit laeuft
+     * (13.10.2026), ist `release.driver` immer 'MATERIAL' und damit kein
+     * unterscheidendes Signal mehr - sonst waere JEDE Verspaetung
+     * faelschlich als Materialproblem ausgewiesen. Massgeblich ist nur noch
+     * die ausdrueckliche Fehlteile-Kennzeichnung am Projekt.
      */
-    lateByMaterial: lateDays > 0 && (st.project.missingParts === true || st.release.driver === 'MATERIAL'),
+    lateByMaterial: lateDays > 0 && st.project.missingParts === true,
     startGate: st.release.startGate,
     templateKey: st.templateKey,
     missingTemplate: st.missingTemplate,

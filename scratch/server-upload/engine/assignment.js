@@ -68,9 +68,24 @@ export function assignPeople(result, config, range = {}, extra = {}) {
       hours: 0, byOp: {}, byWeek: {}, absentDays: 0,
       /** Anwesend, aber ohne Arbeit - und warum */
       idleDays: 0, idleReasons: {},
+      /** Zuletzt gemeldete(r) Arbeitsgang/-gaenge (siehe letzterArbeitsgang unten) */
+      lastOp: null,
     };
   }
   let offen = 0;
+
+  /*
+   * Kontinuitaet (Nutzerentscheidung 13.10.2026: "Halt dich an die zuletzt
+   * gemeldeten Arbeitsschritte pro MA"): je Person die Arbeitsgaenge des
+   * letzten Tages, an dem sie tatsaechlich eingeteilt war - als
+   * TIE-BREAK innerhalb der bestehenden Auslastungs-Sortierung (siehe
+   * `koennen.sort` weiter unten), NICHT als Ersatz fuer die
+   * Auslastungsgerechtigkeit. Dauerhaft ueber den ganzen Zeitraum gefuehrt,
+   * damit auch nach einer Abwesenheit noch der letzte ECHTE Arbeitstag
+   * zaehlt, nicht der luckenlose "gestern".
+   * @type {Map<string, Set<string>>}
+   */
+  const letzterArbeitsgang = new Map();
 
   const capOf = new Map(result.daySeries.map((d) => [d.date, d]));
   /*
@@ -406,9 +421,24 @@ export function assignPeople(result, config, range = {}, extra = {}) {
             const lx = byPerson[x.id].hours / Math.max(0.1, byPerson[x.id].factor);
             const ly = byPerson[y.id].hours / Math.max(0.1, byPerson[y.id].factor);
             if (Math.abs(lx - ly) > 0.01) return lx - ly;
-            // Bei Gleichstand: lieber weiterarbeiten als den Platz wechseln
-            const wx = drauf.has(x.id) ? 0 : (heuteAn[x.id] ? 2 : 1);
-            const wy = drauf.has(y.id) ? 0 : (heuteAn[y.id] ? 2 : 1);
+            /*
+             * Bei Gleichstand: lieber weiterarbeiten als den Platz wechseln
+             * (Rang 0), sonst wer diesen Arbeitsgang zuletzt gemeldet hat
+             * (heute woanders oder am letzten echten Arbeitstag - Rang 1,
+             * Nutzerentscheidung 13.10.2026), danach wer heute noch gar
+             * nichts hat (Rang 2), zuletzt wer heute schon etwas ANDERES
+             * macht (Rang 3).
+             */
+            const machtSchon = (id, opId) => heuteAn[id]?.includes(opId)
+              || (!heuteAn[id]?.length && !!letzterArbeitsgang.get(id)?.has(opId));
+            const rang = (id) => {
+              if (drauf.has(id)) return 0;
+              if (machtSchon(id, a.opId)) return 1;
+              if (!heuteAn[id]?.length) return 2;
+              return 3;
+            };
+            const wx = rang(x.id);
+            const wy = rang(y.id);
             if (wx !== wy) return wx - wy;
             return x.id < y.id ? -1 : 1;
           });
@@ -734,6 +764,13 @@ export function assignPeople(result, config, range = {}, extra = {}) {
       byPerson[p.id].idleReasons[grund] = (byPerson[p.id].idleReasons[grund] ?? 0) + 1;
     }
 
+    // Kontinuitaet fortschreiben: wer heute tatsaechlich eingeteilt war,
+    // bekommt seine heutigen Arbeitsgaenge als neuen "zuletzt"-Stand -
+    // Abwesende und Leerlauf-Tage aendern ihn nicht (siehe letzterArbeitsgang oben).
+    for (const [personId, opIds] of Object.entries(heuteAn)) {
+      if (opIds.length > 0) letzterArbeitsgang.set(personId, new Set(opIds));
+    }
+
     tage.push({
       date,
       weekKey: weekKey(date),
@@ -745,6 +782,12 @@ export function assignPeople(result, config, range = {}, extra = {}) {
       schichten: schichtVon,
       absent: people.filter((p) => !personPresent(p, date)).map((p) => ({ id: p.id, kind: absenceOn(p, date)?.kind ?? '' })),
     });
+  }
+
+  // Zuletzt gemeldete Arbeitsgaenge je Person - fuer die Anzeige in der
+  // Qualifikationsmatrix (Nutzerentscheidung 13.10.2026).
+  for (const [personId, opIds] of letzterArbeitsgang) {
+    if (byPerson[personId]) byPerson[personId].lastOp = [...opIds];
   }
 
   /** Gesamtstunden je Ablehnungsgrund - schneller Ueberblick vor den Einzelfaellen */

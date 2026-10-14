@@ -386,30 +386,13 @@ export function defaultPlaces() {
       },
     },
     /*
-     * Orbital Kehlnaht/Stumpfnaht (Nutzerauftrag 24.09.2026): "die 2 MA
-     * gehen notfalls als Helfer bei einem anderen Arbeitsgang
-     * unterstützen". Wirkt in der Rechnung nur, wenn die MASCHINEN die
-     * Grenze sind (nicht wenn Schweißer fehlen - siehe capacity.js).
-     * Ein Helfer kann Rohrstücke ruesten/entnehmen, waehrend der
-     * Schweißer nur schweißt - Wert probeweise wie bei Hydro
-     * uebernommen (validated: false, noch zu bestaetigen).
+     * Orbital Kehlnaht/Stumpfnaht: KEINE Aushilfe-Moeglichkeit
+     * (Nutzerentscheidung 13.10.2026, ausdruecklich zum frueheren Vorschlag
+     * "Rohrstücke rüsten/entnehmen": "keine Hilfe"). Anders als 24.09.2026
+     * zunaechst angenommen - bewusst ohne aushilfe-Feld, wie bei Beizen.
      */
-    ORBITAL_KEHLNAHT: {
-      aushilfe: {
-        max: 1, leistung: 0.5, stundenfaktor: 1, validated: false,
-        label: 'Rohrstücke rüsten/entnehmen',
-        text: 'Ein Mitarbeiter rüstet Rohrstücke und arbeitet dem Schweißer zu (Wert vorläufig von '
-          + 'der Hydroprüfung übernommen, noch zu bestätigen).',
-      },
-    },
-    ORBITAL_STUMPFNAHT: {
-      aushilfe: {
-        max: 1, leistung: 0.5, stundenfaktor: 1, validated: false,
-        label: 'Rohrstücke rüsten/entnehmen',
-        text: 'Ein Mitarbeiter rüstet Rohrstücke und arbeitet dem Schweißer zu (Wert vorläufig von '
-          + 'der Hydroprüfung übernommen, noch zu bestätigen).',
-      },
-    },
+    ORBITAL_KEHLNAHT: {},
+    ORBITAL_STUMPFNAHT: {},
     /*
      * Doppelklemmring-Vormontage: zwei Plaetze, JE EINE Person - nicht
      * "je zwei Personen" (das waere doppelte Kapazitaet, die es nicht
@@ -860,7 +843,10 @@ export function defaultConfig() {
       minLeadHours: 5,
       targetLeadHours: 7.5,
       maxLeadHours: 10,
-      enforceMaxLead: true,
+      // Nutzerentscheidung 13.10.2026 ("Nichts bremsen ... Vorlauf kann auch
+      // bei 100 Stunden liegen, sollte keine Probleme geben"): keine
+      // Bremse mehr nach oben, nur das Mindestmass (5h) zaehlt noch.
+      enforceMaxLead: false,
     },
 
     projectLimits: {
@@ -872,7 +858,9 @@ export function defaultConfig() {
     },
 
     sequencing: {
-      rule: 'PRIORITY_DUE',
+      // Nutzerentscheidung 13.10.2026: "Lass die Prioritäten raus, Reihenfolge
+      // gibt vor" -> fruehester Termin zuerst (EDD), keine Prioritaetsstufen mehr.
+      rule: 'EDD',
       respectLocked: true,
     },
 

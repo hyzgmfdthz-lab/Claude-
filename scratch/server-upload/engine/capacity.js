@@ -10,7 +10,7 @@
 
 import { OPERATIONS, OPERATION_BY_ID, round2 } from './model.js';
 import {
-  teamOn, skillShares, mentoringHoursOfTeam, personEffectiveFactor,
+  teamOn, skillShares, mentoringHoursOfTeam, personEffectiveFactor, peopleOf,
 } from './team.js';
 import { weekday, weekKey, diffDays, mondayOf } from './calendar.js';
 
@@ -109,6 +109,10 @@ function weeklyOverride(config, date) {
  */
 export function saturdayActive(config, date) {
   if (weekday(date) !== 6) return false;
+  // Personenbezogene Auswahl (siehe team.js): sobald jemand fuer dieses
+  // Datum eingetragen ist, ist der Samstag aktiv - unabhaengig vom
+  // woechentlichen Schalter unten.
+  if (peopleOf(config).some((p) => Array.isArray(p.saturdays) && p.saturdays.includes(date))) return true;
   const cfg = config.saturday ?? {};
   const w = cfg.weeks?.[weekKey(date)];
   if (w && typeof w.enabled === 'boolean') return w.enabled;
@@ -271,6 +275,8 @@ export function headcountFor(config, date) {
     teamAbsent: team ? team.absent.map((p) => p.id) : null,
     nominal: Math.max(0, base - absent) + tempsNominal + hiresNominal,
     effective: round2(effective),
+    /** Samstag mit personenbezogener Auswahl statt Quote (siehe team.js teamOn) */
+    saturdayExplicit: !!team?.saturdayExplicit,
   };
 }
 
@@ -512,7 +518,10 @@ export function weldersFor(config, date, kind) {
     const idSet = new Set([...kehl, ...stumpf]);
     const n2 = on.present.filter((p) => idSet.has(p.id))
       .reduce((a, p) => a + personEffectiveFactor(config, p, date), 0);
-    return kind === DAY_KIND.SATURDAY ? round2(n2 * saturdayQuota(config, date)) : round2(n2);
+    // Bei personenbezogener Samstagsauswahl steckt die Auswahl schon in
+    // `on.present` - keine zusaetzliche Quote mehr draufrechnen.
+    if (kind === DAY_KIND.SATURDAY && !on.saturdayExplicit) return round2(n2 * saturdayQuota(config, date));
+    return round2(n2);
   }
   let n;
   if (w.byDate && Object.prototype.hasOwnProperty.call(w.byDate, date)) n = Number(w.byDate[date]);
@@ -575,11 +584,18 @@ export function poolHoursFor(config, date) {
   let headsForPool;
   if (kind === DAY_KIND.SATURDAY) {
     hoursPerEmployee = Number(config.workTime?.saturdayHours ?? 6);
-    const w = config.saturday?.weeks?.[weekKey(date)];
-    if (w && w.headcountOverride != null && w.headcountOverride !== '') {
-      headsForPool = Number(w.headcountOverride);
+    if (hc.saturdayExplicit) {
+      // Personenbezogene Auswahl: `hc.effective` zaehlt bereits nur die
+      // fuer dieses Datum eingetragenen Personen - keine Quote, kein
+      // woechentlicher Override mehr davor.
+      headsForPool = hc.effective;
     } else {
-      headsForPool = hc.effective * saturdayQuota(config, date);
+      const w = config.saturday?.weeks?.[weekKey(date)];
+      if (w && w.headcountOverride != null && w.headcountOverride !== '') {
+        headsForPool = Number(w.headcountOverride);
+      } else {
+        headsForPool = hc.effective * saturdayQuota(config, date);
+      }
     }
   } else {
     hoursPerEmployee = regularPerDay + overtimePerDay;
@@ -913,7 +929,7 @@ export function dayCapacity(config, date) {
       hydroStations: res.hydroStations == null || res.hydroStations === '' ? null : Number(res.hydroStations),
       noboPresent: nobo,
       hydroOpen,
-      saturdayQuota: kind === DAY_KIND.SATURDAY ? saturdayQuota(config, date) : null,
+      saturdayQuota: (kind === DAY_KIND.SATURDAY && !hc.saturdayExplicit) ? saturdayQuota(config, date) : null,
     },
   };
 }

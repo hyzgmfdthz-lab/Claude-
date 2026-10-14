@@ -94,15 +94,6 @@ export function render(a) {
             weeklyCount(cfg) > 0 && h('div.small.faint', { style: { marginTop: '6px' } },
               `Aus der bisherigen Excel-Planung sind noch Wochenwerte für ${weeklyCount(cfg)} Kalenderwochen `
               + 'hinterlegt. Sie werden nur noch als Vergleich in der Mannschaft angezeigt.'),
-            h('div.grid.grid--form', { style: { marginTop: '10px' } },
-              field('Mitarbeiter je Auftrag', cfg.projectLimits.maxWorkersPerProject, (v) => set({ projectLimits: { maxWorkersPerProject: v } }), {
-                type: 'number', min: 0, hint: '0 = keine Begrenzung. Erfahrungswert 3–4.',
-                validate: cfg.projectLimits.maxWorkersPerProjectValidated === false,
-              }),
-              field('Aufträge gleichzeitig', cfg.projectLimits.maxParallelProjects, (v) => set({ projectLimits: { maxParallelProjects: v } }), {
-                type: 'number', min: 0, hint: '0 = ergibt sich aus Personal und Ressourcen.',
-                validate: cfg.projectLimits.maxParallelProjectsValidated === false,
-              })),
             h('hr.sep'),
             h('div.card__title', 'Einarbeitung neuer Kräfte',
               cfg.workforce.rampUp.validated === false && validateTag('Prozentwerte sind noch festzulegen.')),
@@ -138,12 +129,6 @@ export function render(a) {
                     ? `Achtung: In ${weeklyCount(cfg)} Kalenderwochen sind abweichende Wochenwerte hinterlegt – diese haben Vorrang.`
                     : 'Gilt für alle Wochen ohne eigenen Eintrag.',
                 }),
-              field('Mitarbeiter je Auftrag', cfg.projectLimits.maxWorkersPerProject, (v) => set({ projectLimits: { maxWorkersPerProject: v } }), {
-                type: 'number', min: 0, hint: '0 = keine Begrenzung. Erfahrungswert 3–4.',
-              }),
-              field('Aufträge gleichzeitig', cfg.projectLimits.maxParallelProjects, (v) => set({ projectLimits: { maxParallelProjects: v } }), {
-                type: 'number', min: 0, hint: '0 = ergibt sich aus Personal und Ressourcen.',
-              }),
               field('Neueinstellungen höchstens', cfg.workforce.maxNewHires, (v) => set({ workforce: { maxNewHires: v } }), { type: 'number', min: 0 })),
             weeklyCount(cfg) > 0 && h('div.note.note--info', { style: { marginTop: '4px' } },
               h('strong', 'Wochenweise Besetzung aktiv: '),
@@ -349,12 +334,13 @@ function advanced(a, cfg, an, set) {
       { sub: 'Klicken Sie einzelne Tage an, um die Anwesenheit abweichend von der Regel zu setzen.' }),
 
     h('div.grid.grid--2',
-      card('Vorlaufzeiten und Material', h('div.grid.grid--form',
-        field('Material verfügbar (Wochen vor Fertigstellung)', cfg.leadTimes.materialWeeks, (v) => set({ leadTimes: { materialWeeks: v } }), { type: 'number', min: 0, step: '0.5' }),
-        ...a.state.catalog.projectTypes.map((t) => field(`Projektstart ${t.name} (Wochen vorher)`,
-          cfg.leadTimes.startWeeks[t.id] ?? 0,
-          (v) => set({ leadTimes: { startWeeks: { ...cfg.leadTimes.startWeeks, [t.id]: v } } }),
-          { type: 'number', min: 0, step: '0.5' })))),
+      card('Vorlaufzeiten und Material', h('div',
+        h('div.small.muted', { style: { marginBottom: '10px' } },
+          'Die Startfreigabe richtet sich nur noch nach der Materialverfügbarkeit (Nutzerentscheidung '
+          + '13.10.2026) – ein zusätzlicher Vorlauf je Auftragsart wird nicht mehr angewendet.'),
+        h('div.grid.grid--form',
+          field('Material verfügbar (Wochen vor Fertigstellung, falls kein Datum hinterlegt ist)',
+            cfg.leadTimes.materialWeeks, (v) => set({ leadTimes: { materialWeeks: v } }), { type: 'number', min: 0, step: '0.5' })))),
 
       card('Heften und Orbitalschweißen', h('div',
         h('div.grid.grid--form',
