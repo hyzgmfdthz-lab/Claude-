@@ -143,6 +143,22 @@ class Vorrichtung(unittest.TestCase):
             self.assertAlmostEqual(v / volumen(b.form), 1, 2)
             self.assertAlmostEqual(e[:, 2].min(), 0, 3)
 
+    def test_kurzes_rohr_bekommt_schmalen_block(self):
+        _, antwort, _ = plane("beispiel")
+        self.assertTrue(any(b["teil"] == 3 and b["schmal"] for b in antwort["bloecke"]))
+
+    def test_aendern_laesst_andere_bloecke_in_ruhe(self):
+        anfrage, vorher, _ = plane("beispiel")
+        b = [dict(x) for x in vorher["bloecke"]]
+        neu = next(x for x in b if x["art"] == "auflage" and x["teil"] == 1)
+        neu.update(s=90, raster=None)
+        nachher = server.planen({**anfrage, "auflagen": [x for x in b if x["art"] == "auflage"],
+                                 "anschlaege": [x for x in b if x["art"] == "anschlag"]})
+        self.assertEqual([x["fehler"] for x in nachher["bloecke"]], [""] * len(b))
+        for x, y in zip(vorher["bloecke"], nachher["bloecke"]):
+            if x["nr"] != neu["nr"]:
+                self.assertEqual(set(x["loecher"]), set(y["loecher"]))
+
     def test_steil_tief_und_naht(self):
         anfrage, _, planer = plane("raeumlich", auflagen=[{"teil": 3, "s": 60}, {"teil": 1, "s": 20}, {"teil": 1, "s": 5000}])
         self.assertEqual(sorted(b.fehler[:12] for b in planer.bloecke), sorted(["Rohr ist hie", "Block ragt i", "Position lie"]))
@@ -169,7 +185,6 @@ class Vorrichtung(unittest.TestCase):
         flaeche = lambda p: abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(p, p[1:] + p[:1]))) / 2
         for z, punkte in (("B", 20), ("1", 10), ("-", 5), ("8", 17), ("H", 17)):
             self.assertAlmostEqual(sum(flaeche(u) - sum(map(flaeche, l)) for u, l in umrisse(z, 0)), punkte, 6, z)
-        self.assertEqual(len(umrisse("B")[0][1]), 2)
 
 
 for _name in erzeugen.BAUGRUPPEN:

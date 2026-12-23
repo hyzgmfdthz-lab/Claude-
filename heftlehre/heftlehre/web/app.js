@@ -129,8 +129,8 @@ async function plane(liste = null) {
       id: modell.id, einstellung, artikel: $('artikel').value, revision: $('revision').value,
       matrix: [0, 1, 2].map((z) => [e[z], e[z + 4], e[z + 8], e[z + 12]]),
       lose: modell.teile.filter((t) => t.lose).map((t) => t.nr),
-      auflagen: liste && liste.filter((b) => b.art === 'auflage').map(({ teil, s, mulde, schmal }) => ({ teil, s, mulde, schmal })),
-      anschlaege: liste ? liste.filter((b) => b.art === 'anschlag').map((b) => b.schluessel) : [],
+      auflagen: liste && liste.filter((b) => b.art === 'auflage').map(({ teil, s, mulde, schmal, raster }) => ({ teil, s, mulde, schmal, raster })),
+      anschlaege: liste ? liste.filter((b) => b.art === 'anschlag').map(({ schluessel, raster }) => ({ schluessel, raster })) : [],
     });
     if (nr !== anfrageNr) return;
     zeigeBloecke(d);
@@ -193,7 +193,7 @@ function zeichneBlockliste() {
     if (b.art === 'auflage') {
       const ort = document.createElement('input'), mulde = document.createElement('input');
       Object.assign(ort, { type: 'number', step: 10, min: 0, max: t.laenge, value: b.s });
-      ort.onchange = () => { if (Number.isFinite(ort.valueAsNumber)) { b.s = Math.min(Math.max(ort.valueAsNumber, 0), t.laenge); plane(bloecke); } };
+      ort.onchange = () => { if (Number.isFinite(ort.valueAsNumber)) { b.s = Math.min(Math.max(ort.valueAsNumber, 0), t.laenge); b.raster = null; plane(bloecke); } };
       Object.assign(mulde, { type: 'checkbox', checked: b.mulde });
       mulde.onchange = () => { b.mulde = mulde.checked; plane(bloecke); };
       const l1 = document.createElement('label'), l2 = document.createElement('label');
@@ -201,7 +201,7 @@ function zeichneBlockliste() {
       l2.append(mulde, ' Mulde');
       const l3 = document.createElement('label'), schmal = document.createElement('input');
       Object.assign(schmal, { type: 'checkbox', checked: b.schmal });
-      schmal.onchange = () => { b.schmal = schmal.checked; b.mulde = !b.schmal; plane(bloecke); };
+      schmal.onchange = () => { b.schmal = schmal.checked; b.mulde = !b.schmal; b.raster = null; plane(bloecke); };
       l3.append(schmal, ' schmal');
       zeile.append(l1, l2, l3);
     }

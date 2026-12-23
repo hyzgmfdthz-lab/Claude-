@@ -74,6 +74,7 @@ class Block:
     breite: float = 0.0            # Säule quer zum Rohr
     oben: float = 0.0
     loecher: list = None           # [(Spalte, Reihe), ...]
+    wunsch: set = None             # Löcher, die möglichst beibehalten werden
     fuss: np.ndarray = None        # Umriss der Fußplatte
     nah_an_naht: bool = False
     fehler: str = ""
@@ -222,6 +223,8 @@ class Planer:
         paare = sorted((np.linalg.norm(la) + np.linalg.norm(lb) + (0 if la @ lb < 0 else 80), n, k)
                        for n, (_, _, la) in enumerate(moeglich) for k, (_, _, lb) in enumerate(moeglich[:n]))
         nachbarn = [a.fuss for a in self.bloecke if a.fuss is not None and np.hypot(*(a.saeule_mitte[:2] - m[:2])) < 2 * e.druck_xy]
+        if b.wunsch:       # bisherige Löcher behalten, wenn sie noch passen
+            paare.sort(key=lambda q: {moeglich[q[1]][0], moeglich[q[2]][0]} != b.wunsch)
         # Der Fuß steht 2 mm über die Säule: keine deckungsgleichen Kanten im Volumenkörper
         sockel = b.saeule(2)
         if any(ueberlappt(sockel, a) for a in nachbarn):
@@ -238,8 +241,9 @@ class Planer:
     def _naht_abstand(self, p):
         return min((np.linalg.norm(s["ort"] - p) for s in self.stoesse), default=math.inf)
 
-    def auflage(self, teil, s, mulde=True, laenge=None):
-        b = Block("auflage", teil.nr, s=round(float(s), 1), mulde=mulde, laenge=laenge or self.e.blocklaenge, r=teil.aussen / 2)
+    def auflage(self, teil, s, mulde=True, laenge=None, wunsch=None):
+        b = Block("auflage", teil.nr, s=round(float(s), 1), mulde=mulde, laenge=laenge or self.e.blocklaenge,
+                  r=teil.aussen / 2, wunsch=wunsch)
         ort = self._auf_rohr(teil, s) if 0 <= s <= teil.laenge else None
         if ort is None:
             b.fehler = "Position liegt nicht auf einem geraden Rohrstück."
@@ -296,9 +300,9 @@ class Planer:
                 ziele[f"f{t.nr}"] = (t, s["ort"] + d * ((wolke - s["ort"]) @ d).max(), d, min(r, 25), -1)
         return ziele
 
-    def anschlag(self, schluessel, ziel):
+    def anschlag(self, schluessel, ziel, wunsch=None):
         teil, p, d, r, abschnitt = ziel
-        b = Block("anschlag", teil.nr, schluessel=schluessel, r=r, laenge=16)
+        b = Block("anschlag", teil.nr, schluessel=schluessel, r=r, laenge=16, wunsch=wunsch)
         if abs(d[2]) > 0.035:
             b.fehler = "Ende zeigt nicht waagerecht. Hier ist kein Anschlag möglich."
             return b
@@ -320,20 +324,22 @@ class Planer:
         return f"{teil.nr} {teil.name}"
 
     def plane(self):
+        # Kurze Rohre haben die wenigsten Möglichkeiten und kommen deshalb zuerst
+        rohre = sorted((t for t in self.fest if t.art == "rohr"), key=lambda t: t.laenge)
+        kurz = [t for t in rohre if t.laenge < 2 * (self.e.freiraum + self.e.blocklaenge)]
+        gesetzt = {t.nr: [] for t in rohre}
+        for t in kurz:
+            self._enden(t, gesetzt[t.nr])
         for k, ziel in self.moegliche_anschlaege().items():
             b = self.anschlag(k, ziel)
             if b.fehler:
                 self.hinweise.append(f"Kein Anschlag an {self._name(ziel[0])}: {b.fehler}")
             else:
                 self.bloecke.append(b)
-        rohre = [t for t in self.fest if t.art == "rohr"]
-        # Zuerst alle Rohre einmal an den Enden, dann lange Strecken unterstützen
-        gesetzt = {t.nr: [] for t in rohre}
         for t in rohre:
-            for wunsch in (0.0, t.laenge):
-                self._suche(t, wunsch, 0, t.laenge, gesetzt[t.nr])
-            if not gesetzt[t.nr] and self.e.blocklaenge > SCHMAL:
-                self._suche(t, t.laenge / 2, 0, t.laenge, gesetzt[t.nr], laenge=SCHMAL)
+            if t not in kurz:
+                self._enden(t, gesetzt[t.nr])
+        # Danach lange Strecken zusätzlich unterstützen
         for t in rohre:
             for _ in range(40):
                 stellen = sorted(gesetzt[t.nr])
@@ -345,6 +351,12 @@ class Planer:
                     if luecken:
                         self.hinweise.append(f"Rohr {self._name(t)} liegt auf {max(luecken)[0]:.0f} mm frei: kein Platz für eine weitere Auflage.")
                     break
+
+    def _enden(self, t, gesetzt):
+        for wunsch in (0.0, t.laenge):
+            self._suche(t, wunsch, 0, t.laenge, gesetzt)
+        if not gesetzt and self.e.blocklaenge > SCHMAL:
+            self._suche(t, t.laenge / 2, 0, t.laenge, gesetzt, laenge=SCHMAL)
 
     def _suche(self, teil, wunsch, von, bis, gesetzt, weit=math.inf, laenge=None):
         abstand = self.e.blocklaenge + 20
@@ -360,15 +372,16 @@ class Planer:
         return False
 
     def uebernimm(self, auflagen, anschlaege):
-        nach_nr = {t.nr: t for t in self.fest if t.art == "rohr"}
+        """Vorgaben aus der Oberfläche. Unveränderte Blöcke kommen zuerst und behalten ihre Löcher."""
+        rohre = {t.nr: t for t in self.fest if t.art == "rohr"}
         ziele = self.moegliche_anschlaege()
-        for k in anschlaege:
-            if k in ziele:
-                self.bloecke.append(self.anschlag(k, ziele[k]))
-        for a in auflagen:
-            if a.get("teil") in nach_nr:
-                self.bloecke.append(self.auflage(nach_nr[a["teil"]], float(a["s"]), bool(a.get("mulde", True)),
-                                                 SCHMAL if a.get("schmal") else None))
+        loecher = lambda a: {tuple(map(int, l)) for l in a.get("raster") or ()}
+        for a in sorted([*anschlaege, *auflagen], key=lambda a: not a.get("raster")):
+            if a.get("schluessel") in ziele:
+                self.bloecke.append(self.anschlag(a["schluessel"], ziele[a["schluessel"]], loecher(a)))
+            elif a.get("teil") in rohre and "s" in a:
+                self.bloecke.append(self.auflage(rohre[a["teil"]], float(a["s"]), bool(a.get("mulde", True)),
+                                                 SCHMAL if a.get("schmal") else None, loecher(a)))
 
     # ---------- Bauen und prüfen ----------
 

@@ -91,7 +91,7 @@ def planen(daten):
                    "schmal": b.art == "auflage" and b.laenge < planer.e.blocklaenge, "fehler": b.fehler}
         if b.form is not None:
             punkte, dreiecke = vernetze(b.form)
-            eintrag |= {"punkte": _b64(punkte, "<f4"), "dreiecke": _b64(dreiecke, "<u4"), "loecher": loecher(b),
+            eintrag |= {"punkte": _b64(punkte, "<f4"), "dreiecke": _b64(dreiecke, "<u4"), "loecher": loecher(b), "raster": b.loecher,
                         "bolzen": [_liste(planer._loch(*l)) for l in b.loecher], "marke": _liste((*b.saeule_mitte[:2], b.oben)),
                         "material": "ASA" if b.nah_an_naht else "PETG", "masse": [round(float(w)) for w in np.ptp(punkte, axis=0)]}
         bloecke.append(eintrag)
