@@ -12,8 +12,8 @@ from OCP.TopoDS import TopoDS
 from .erkennung import drehen
 
 
-def vernetze(form):
-    BRepMesh_IncrementalMesh(form, 0.15, False, 0.3, True)
+def vernetze(form, abweichung=0.15, winkel=0.3):
+    BRepMesh_IncrementalMesh(form, abweichung, False, winkel, True)
     punkte, dreiecke = [], []
     suche = TopExp_Explorer(form, TopAbs_FACE)
     while suche.More():

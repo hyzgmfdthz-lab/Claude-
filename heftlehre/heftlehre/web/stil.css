@@ -39,3 +39,7 @@ section details { border: 0; padding: 0 0 6px; }
 #fehlende button { margin-top: 6px; }
 #anzeige { position: absolute; top: 12px; right: 12px; display: flex; gap: 16px; align-items: center; background: #fffffff0; padding: 7px 12px; border-radius: 5px; }
 #anzeige label { display: flex; align-items: center; gap: 6px; }
+.felder .breit { grid-column: 1 / -1; } .felder .haken input { width: auto; }
+.felder select { width: 100%; font: inherit; font-size: 14px; color: #17262b; padding: 5px 7px; border: 1px solid #9fadb2; border-radius: 5px; background: #fff; }
+.klein { font-size: 12px; color: #52656b; margin: 8px 0 0; }
+.einstellen { flex-wrap: wrap; }

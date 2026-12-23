@@ -12,6 +12,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.gp import gp_Trsf
@@ -24,7 +25,7 @@ from heftlehre import server  # noqa: E402
 from heftlehre.erkennung import Abschnitt, analysiere, drehen, verketten  # noqa: E402
 from heftlehre.schrift import saeubern, umrisse  # noqa: E402
 from heftlehre.step_import import lade_step  # noqa: E402
-from heftlehre.vorrichtung import EingabeFehler, volumen  # noqa: E402
+from heftlehre.vorrichtung import EingabeFehler, _prisma, volumen  # noqa: E402
 
 BEISPIEL = WURZEL / "beispiel" / "erfunden-beispiel.step"
 
@@ -107,28 +108,50 @@ def plane(name, hoehe=60, **mehr):
     p = np.concatenate([n[0] for n in server.MODELL["netze"]]) @ lage.T
     matrix = np.c_[lage, np.array([1000, 600, hoehe]) - p.min(0)]
     lose = [t["nr"] for t in d["teile"] if t["lose"]]
-    anfrage = {"id": d["id"], "matrix": matrix.tolist(), "artikel": "Test-0001", "revision": "R01", "lose": lose, **mehr}
+    anfrage = {"id": d["id"], "matrix": matrix.tolist(), "artikel": "Test-0001", "revision": "R01", "lose": lose, "bauart": "bloecke", **mehr}
     return anfrage, server.planen(anfrage), server.MODELL["planer"]
 
 
 class Vorrichtung(unittest.TestCase):
-    def pruefe(self, name):
-        anfrage, antwort, planer = plane(name)
+    def pruefe(self, name, bauart="bloecke"):
+        anfrage, antwort, planer = plane(name, bauart=bauart)
         self.assertEqual([b["fehler"] for b in antwort["bloecke"]], [""] * len(antwort["bloecke"]))
-        # Jedes Rohr liegt auf, außer es ist als Hinweis gemeldet
-        gehalten = {b.teil for b in planer.bloecke if b.art == "auflage"}
+        self.assertEqual(antwort["negativ"], bauart == "negativ")
+        elemente = planer.elemente if bauart == "negativ" else planer.bloecke
+        # Jedes Rohr und Formteil liegt in der Form und ist geklemmt, außer es ist als Hinweis gemeldet
+        gehalten, geklemmt = {b.teil for b in elemente if b.art in ("auflage", "formteil")}, {b.teil for b in elemente if b.seite}
         for t in planer.fest:
-            if t.art == "rohr" and t.nr not in gehalten:
-                self.assertTrue(any(h.startswith(f"Rohr {t.nr} ") for h in antwort["hinweise"]), t.name)
+            for menge in (gehalten, geklemmt):
+                if t.nr not in menge:
+                    self.assertTrue(any(f"{t.nr} {t.name}" in h for h in antwort["hinweise"]), t.name)
         # Kein Tischloch doppelt belegt
         alle = [l for b in planer.bloecke for l in b.loecher]
         self.assertEqual(len(alle), len(set(alle)))
-        # Mit den CAD-Körpern nachmessen: Abstand Rohr zu Block ist genau das Spiel
+        # Mit den CAD-Körpern nachmessen: nichts kommt näher als das Spiel, Auflagen treffen es genau
         m = gp_Trsf()
         m.SetValues(*(float(w) for z in range(3) for w in (*planer.R[z], planer.t[z])))
+        formen = {t.nr: BRepBuilderAPI_Transform(t.form, m, True).Shape() for t in planer.fest}
+        abstand = lambda a, b: BRepExtrema_DistShapeShape(a, b).Value()
         for b in planer.bloecke:
-            form = BRepBuilderAPI_Transform(planer.teile[b.teil - 1].form, m, True).Shape()
-            self.assertAlmostEqual(BRepExtrema_DistShapeShape(b.form, form).Value(), 0.5, 2, f"{name} B{b.nr}")
+            self.assertLessEqual(max(np.ptp(b.fuss, axis=0)), 300.01)
+            if b.art == "segment":
+                self.assertAlmostEqual(min(abstand(b.form, f) for f in formen.values()), 0.5, 2, f"{name} B{b.nr}")
+            elif b.art == "formteil":       # Nest aus Linienzug: bis zu 0,16 mm weiter, nie enger
+                self.assertTrue(0.495 < abstand(b.form, formen[b.teil]) < 0.66, f"{name} B{b.nr} {abstand(b.form, formen[b.teil])}")
+            else:
+                self.assertAlmostEqual(abstand(b.form, formen[b.teil]), 0.5, 2, f"{name} B{b.nr}")
+        # Arm und Griff jedes Spanners sind frei von Rohren, Formteilen und Blöcken
+        e = planer.e
+        for b in planer.bloecke:
+            for k in b.spanner:
+                fuss, kontakt, r = np.array(k["fuss"]), np.array(k["kontakt"]), np.array([*k["richtung"], 0])
+                self.assertAlmostEqual(abs((fuss - kontakt) @ r), e.sp_weite + e.sp_laengs / 2, 3)
+                self.assertAlmostEqual(kontakt[2] - fuss[2], e.sp_hoehe, 3)
+                q = np.array([-r[1], r[0], 0]) * 7
+                a, c = kontakt * [1, 1, 0] + [0, 0, kontakt[2] + 2] - r * 5, fuss * [1, 1, 0] + [0, 0, kontakt[2] + 2] + r * e.sp_griff
+                raum = _prisma([a - q, c - q, c + q, a + q], np.array([0, 0, 30.0]))
+                for f in [*formen.values(), *(x.form for x in planer.bloecke)]:
+                    self.assertLess(volumen(BRepAlgoAPI_Common(raum, f).Shape()), 0.1, f"{name} Spanner an B{b.nr}")
         # Druckdateien lesen: Volumen des Netzes stimmt mit dem CAD-Körper überein
         _, daten = server.exportieren(anfrage)
         paket = zipfile.ZipFile(io.BytesIO(daten))
@@ -152,23 +175,37 @@ class Vorrichtung(unittest.TestCase):
         b = [dict(x) for x in vorher["bloecke"]]
         neu = next(x for x in b if x["art"] == "auflage" and x["teil"] == 1)
         neu.update(s=90, raster=None)
-        nachher = server.planen({**anfrage, "auflagen": [x for x in b if x["art"] == "auflage"],
-                                 "anschlaege": [x for x in b if x["art"] == "anschlag"]})
+        nachher = server.planen({**anfrage, "bloecke": b})
         self.assertEqual([x["fehler"] for x in nachher["bloecke"]], [""] * len(b))
         for x, y in zip(vorher["bloecke"], nachher["bloecke"]):
             if x["nr"] != neu["nr"]:
                 self.assertEqual(set(x["loecher"]), set(y["loecher"]))
 
+    def test_spanner_schalten(self):
+        anfrage, vorher, _ = plane("klein_8")
+        self.assertFalse(any(b["spanner"] for b in plane("klein_8", spanner=False)[1]["bloecke"]))
+        anfrage["id"] = server.MODELL["id"]
+        b = [dict(x) for x in vorher["bloecke"]]
+        ziel = next(x for x in b if x["spanner"] and x["art"] == "auflage")
+        ziel.update(spanner=False, raster=None)
+        nachher = server.planen({**anfrage, "bloecke": b})["bloecke"]
+        self.assertEqual(sum(x["spanner"] for x in nachher), sum(x["spanner"] for x in vorher["bloecke"]) - 1)
+        self.assertEqual([x["fehler"] for x in nachher], [""] * len(b))
+
+    def test_automatik_waehlt_bauart(self):
+        self.assertTrue(plane("klein_8", bauart="auto")[1]["negativ"])
+        self.assertFalse(plane("gross_25", bauart="auto")[1]["negativ"])
+
     def test_steil_tief_und_naht(self):
-        anfrage, _, planer = plane("raeumlich", auflagen=[{"teil": 3, "s": 60}, {"teil": 1, "s": 20}, {"teil": 1, "s": 5000}])
+        anfrage, _, planer = plane("raeumlich", bloecke=[{"teil": 3, "s": 60}, {"teil": 1, "s": 20}, {"teil": 1, "s": 5000}])
         self.assertEqual(sorted(b.fehler[:12] for b in planer.bloecke), sorted(["Rohr ist hie", "Block ragt i", "Position lie"]))
         with self.assertRaises(EingabeFehler):
             server.exportieren(anfrage)
-        self.assertIn("zu tief", plane("klein_8", 5, auflagen=[{"teil": 1, "s": 80}])[1]["bloecke"][0]["fehler"])
+        self.assertIn("zu tief", plane("klein_8", 5, bloecke=[{"teil": 1, "s": 80}])[1]["bloecke"][0]["fehler"])
 
     def test_gegenprobe_findet_kollision(self):
         """Die Prüfung mit CAD-Körpern schlägt an, auch wenn die Planung etwas übersieht."""
-        _, _, planer = plane("ventil", auflagen=[{"teil": 1, "s": 200}])
+        _, _, planer = plane("ventil", bloecke=[{"teil": 1, "s": 200}])
         b = planer.bloecke[0]
         planer.t = planer.t + [0, 3, 0]
         planer._pruefe([b])
@@ -189,6 +226,8 @@ class Vorrichtung(unittest.TestCase):
 
 for _name in erzeugen.BAUGRUPPEN:
     setattr(Vorrichtung, f"test_baugruppe_{_name}", lambda self, n=_name: self.pruefe(n))
+for _name in ("klein_8", "ventil"):
+    setattr(Vorrichtung, f"test_negativ_{_name}", lambda self, n=_name: self.pruefe(n, "negativ"))
 
 
 class Server(unittest.TestCase):

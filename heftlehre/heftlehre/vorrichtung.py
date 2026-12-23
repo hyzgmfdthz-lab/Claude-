@@ -1,4 +1,8 @@
-"""Auflageblöcke und Anschläge auf dem Lochtisch planen und als Volumenkörper bauen.
+"""Heftvorrichtung auf dem Lochtisch planen und als Volumenkörper bauen.
+
+Zwei Bauarten aus denselben Bausteinen: einzelne Auflageblöcke oder ein
+zusammenhängendes Negativ (negativ.py). Bausteine sind Auflagen für Rohre,
+Formnester für Formteile, Endanschläge und Konsolen für Schnellspanner.
 
 Koordinaten: Tischsystem, Z nach oben, Tischfläche Z = 0, Maße in mm.
 Die Aufnahmen sind nach oben offen. Ein Block steht nie im Weg eines tiefer
@@ -44,6 +48,14 @@ class Einstellung:
     rand: float = field(default=50, metadata={"von": 0, "bis": 500})
     tisch_l: float = field(default=6000, metadata={"von": 200, "bis": 20000})
     tisch_b: float = field(default=2000, metadata={"von": 200, "bis": 20000})
+    form_abstand: float = field(default=10, metadata={"von": 3, "bis": 50})    # Formnest bis Naht
+    # Schnellspanner: Lochbild, Lage des Druckstücks zum Fuß, Platz für den Griff
+    sp_laengs: float = field(default=14, metadata={"von": 0, "bis": 100})
+    sp_quer: float = field(default=19, metadata={"von": 0, "bis": 100})
+    sp_loch: float = field(default=4.2, metadata={"von": 1, "bis": 12})
+    sp_weite: float = field(default=42, metadata={"von": 15, "bis": 200})
+    sp_hoehe: float = field(default=19, metadata={"von": 0, "bis": 120})
+    sp_griff: float = field(default=60, metadata={"von": 0, "bis": 300})
     druck_xy: float = field(default=300, metadata={"von": 100, "bis": 1000})
     druck_z: float = field(default=320, metadata={"von": 100, "bis": 1000})
 
@@ -62,10 +74,10 @@ class Einstellung:
 
 @dataclass
 class Block:
-    art: str                       # "auflage" oder "anschlag"
+    art: str                       # "auflage", "anschlag", "formteil", "rippe" oder "segment"
     teil: int
     s: float = 0.0                 # Lage auf dem Rohr
-    schluessel: str = ""           # nur Anschlag
+    schluessel: str = ""           # Anschlag und Formteil
     mulde: bool = False
     mitte: np.ndarray = None       # Punkt auf der Rohrachse bzw. an der Anschlagfläche
     d: np.ndarray = None           # Rohrrichtung
@@ -75,6 +87,11 @@ class Block:
     oben: float = 0.0
     loecher: list = None           # [(Spalte, Reihe), ...]
     wunsch: set = None             # Löcher, die möglichst beibehalten werden
+    seite: int = 0                 # Schnellspanner: 0 keiner, +1/-1 Seite quer zum Rohr
+    kontakt: float = 0.0           # Höhe, auf der das Druckstück aufsetzt
+    profil: np.ndarray = None      # Formteil: Nest-Querschnitt (quer, Höhe)
+    zug: list = None               # Rippe im Negativ: Folge von Abschnitten
+    spanner: list = field(default_factory=list)   # Lage der Spanner für Anzeige und Plan
     fuss: np.ndarray = None        # Umriss der Fußplatte
     nah_an_naht: bool = False
     fehler: str = ""
@@ -95,9 +112,30 @@ class Block:
         # Beim Anschlag beginnt die Säule erst hinter der Anschlagfläche
         return self.mitte + self.laengs * (self.laenge / 2 if self.art == "anschlag" else 0)
 
+    def rechteck(self, von, bis, halb, rand=0.0):
+        """Grundriss quer zum Rohr von..bis, längs +-halb."""
+        m, a, q = self.saeule_mitte, self.laengs, self.quer
+        return np.array([(m + i * (halb + rand) * a + w * q)[:2]
+                         for i, w in ((-1, von - rand), (1, von - rand), (1, bis + rand), (-1, bis + rand))])
+
     def saeule(self, rand=0.0):
-        m, a, b = self.saeule_mitte, self.laengs * (self.laenge / 2 + rand), self.quer * (self.breite / 2 + rand)
-        return np.array([(m + i * a + j * b)[:2] for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+        return self.rechteck(-self.breite / 2, self.breite / 2, self.laenge / 2, rand)
+
+    def konsole(self, e, rand=0.0):
+        """Grundriss der Spannerkonsole, 2 mm in die Säule hinein."""
+        w = sorted((self.seite * (self.breite / 2 - 2), self.seite * (e.sp_weite + e.sp_laengs + 9)))
+        return self.rechteck(*w, e.sp_quer / 2 + 8, rand)
+
+    def luftraum(self, e):
+        """Grundriss von Spannarm, Spanner und Griff."""
+        w = sorted((-self.seite * 10, self.seite * (e.sp_weite + e.sp_laengs + 9 + e.sp_griff)))
+        return self.rechteck(*w, e.sp_quer / 2 + 6)
+
+    def konsole_oben(self, e):
+        return self.kontakt - e.sp_hoehe
+
+    def grundrisse(self, e, rand=0.0):
+        return [self.saeule(rand)] + ([self.konsole(e, rand)] if self.seite else [])
 
 
 # ---------- ebene Geometrie ----------
@@ -120,11 +158,24 @@ def ueberlappt(a, b, luft=1.0):
         return False
     for poly in (a, b):
         for k in np.roll(poly, -1, axis=0) - poly:
+            if np.hypot(*k) < 1e-6:
+                continue
             n = np.array([-k[1], k[0]]) / np.hypot(*k)
             pa, pb = a @ n, b @ n
             if pa.max() + luft <= pb.min() or pb.max() + luft <= pa.min():
                 return False
     return True
+
+
+def abstand(p, poly):
+    """Abstand eines Punkts zu einem konvexen Umriss, innen 0."""
+    a, k = poly, np.roll(poly, -1, axis=0) - poly
+    v = p - a
+    kreuz = k[:, 0] * v[:, 1] - k[:, 1] * v[:, 0]
+    if (kreuz >= 0).all() or (kreuz <= 0).all():
+        return 0.0
+    t = np.clip((v * k).sum(1) / (k * k).sum(1), 0, 1)
+    return float(np.hypot(*(v - k * t[:, None]).T).min())
 
 
 def loch_name(spalte, reihe):
@@ -138,6 +189,9 @@ def loch_name(spalte, reihe):
 # ---------- Planung ----------
 
 class Planer:
+    nur_seite = False              # Spannerseite von Hand gewählt, nicht ausweichen
+    ohne_fuss = False              # im Negativ tragen alle Bausteine eine gemeinsame Platte
+
     def __init__(self, teile, netze, stoesse, matrix, e, lose=()):
         m = np.array(matrix, float)
         if m.shape != (3, 4) or not np.isfinite(m).all():
@@ -148,6 +202,7 @@ class Planer:
             raise EingabeFehler("Ungültige Lage der Baugruppe.")
         self.e, self.teile, self.hinweise, self.bloecke = e, teile, [], []
         self.punkte = {t.nr: n[0] @ self.R.T + self.t for t, n in zip(teile, netze)}
+        self.dreiecke = {t.nr: n[1].astype(int) for t, n in zip(teile, netze)}
         self.stoesse = [{**s, "ort": self.R @ s["ort"] + self.t, "richtung": self.R @ s["richtung"]}
                         for s in stoesse if s["a"] not in lose and s["b"] not in lose]
         verbunden = {n for s in self.stoesse for n in (s["a"], s["b"])}
@@ -156,16 +211,20 @@ class Planer:
         self.fest = [t for t in teile if t.nr not in lose_nr]
         self.boxen = {t.nr: (self.punkte[t.nr].min(0), self.punkte[t.nr].max(0)) for t in self.fest if t.art == "formteil"}
         # Rohrachsen dicht abgetastet: (Punkt, Radius, Teil, Abschnitt)
-        self.proben = []
+        orte, rest = [], []
         for t in self.fest:
+            lauf = 0.0
             for i, s in enumerate(t.verlauf):
                 ecken = np.array(s.punkte()) @ self.R.T + self.t
                 for a, b in zip(ecken, ecken[1:]):
-                    n = max(1, math.ceil(np.linalg.norm(b - a) / 5))
-                    self.proben += [(a + (b - a) * k / n, t.aussen / 2, t.nr, i) for k in range(n + 1)]
-        self.pp = np.array([p[0] for p in self.proben]).reshape(-1, 3)
-        self.pr = np.array([p[1] for p in self.proben])
-        self.pt = np.array([(p[2], p[3]) for p in self.proben]).reshape(-1, 2)
+                    l = np.linalg.norm(b - a)
+                    n = max(1, math.ceil(l / 5))
+                    for k in range(n + 1):
+                        orte.append(a + (b - a) * k / n)
+                        rest.append((t.aussen / 2, t.nr, i, lauf + l * k / n, *((b - a) / l)))
+                    lauf += l
+        self.pp, rest = np.array(orte).reshape(-1, 3), np.array(rest).reshape(-1, 7)
+        self.pr, self.pt, self.ps, self.pd = rest[:, 0], rest[:, 1:3].astype(int), rest[:, 3], rest[:, 4:]
         self.nx = int((e.tisch_l - 2 * e.rand) / e.raster + 1e-6) + 1
         self.ny = int((e.tisch_b - 2 * e.rand) / e.raster + 1e-6) + 1
 
@@ -181,54 +240,107 @@ class Planer:
     def _loch(self, i, j):
         return np.array([self.e.rand + i * self.e.raster, self.e.rand + j * self.e.raster])
 
-    def _saeule_frei(self, b, eigen):
+    def _im_grundriss(self, poly, luft):
+        """Welche Rohrproben ragen in ein Rechteck? Der Radius zählt nur quer zum Rohr."""
+        m = poly.mean(0)
+        a, q = (poly[1] - poly[0]) / 2, (poly[2] - poly[1]) / 2
+        drin = np.ones(len(self.pp), bool)
+        for k in (a, q):
+            l = np.hypot(*k)
+            k = k / l
+            weit = self.pr * np.sqrt(np.maximum(0, 1 - (self.pd[:, :2] @ k) ** 2)) + luft
+            drin &= np.abs((self.pp[:, :2] - m) @ k) < l + weit
+        return drin
+
+    def _saeule_frei(self, b, eigen=None, ohne=(), luft=3):
         """Kein festes Teil unterhalb der Blockoberkante im Grundriss der Säule."""
-        m, x, y = b.saeule_mitte[:2], b.laengs[:2], b.quer[:2]
-        if len(self.pp):
-            v = self.pp[:, :2] - m
-            drin = (np.abs(v @ x) < b.laenge / 2 + self.pr + 3) & (np.abs(v @ y) < b.breite / 2 + self.pr + 3)
-            drin &= self.pp[:, 2] - self.pr < b.oben + 2
-            drin &= ~((self.pt[:, 0] == eigen[0]) & (self.pt[:, 1] == eigen[1]))
-            if drin.any():
-                return False
         saeule = b.saeule()
+        drin = self._im_grundriss(saeule, luft) & (self.pp[:, 2] - self.pr < b.oben + 2)
+        if eigen is not None:
+            drin &= ~eigen
+        if drin.any():
+            return False
+        return not any(nr not in ohne and lo[2] < b.oben + 2 and ueberlappt(saeule, self._kasten(lo, hi), 2)
+                       for nr, (lo, hi) in self.boxen.items())
+
+    @staticmethod
+    def _kasten(lo, hi):
+        return np.array([(lo[0], lo[1]), (hi[0], lo[1]), (hi[0], hi[1]), (lo[0], hi[1])])
+
+    def _spanner_frei(self, b):
+        """Konsole steht frei, und über ihr ist Platz für Arm, Spanner und Griff."""
+        e, oben = self.e, b.konsole_oben(self.e)
+        if oben < e.fuss + 6 or b.breite / 2 > e.sp_weite - 4:
+            return False
+        konsole, luft = b.konsole(e), b.luftraum(e)
+        unten, hoch = self.pp[:, 2] - self.pr, self.pp[:, 2] + self.pr
+        aussen = b.rechteck(*sorted((b.seite * (b.breite / 2 + 1), b.seite * (e.sp_weite + e.sp_laengs + 9))), e.sp_quer / 2 + 8)
+        if (self._im_grundriss(aussen, 2) & (unten < b.kontakt + 60)).any():
+            return False
+        if (self._im_grundriss(luft, 0) & (hoch > b.kontakt + 2) & (unten < b.kontakt + 60)).any():
+            return False
         for nr, (lo, hi) in self.boxen.items():
-            if nr == b.teil and b.art == "anschlag":
+            k = self._kasten(lo, hi)
+            if (nr != b.teil and lo[2] < b.kontakt + 60 and ueberlappt(aussen, k, 2)) or \
+                    (nr != b.teil and hi[2] > b.kontakt + 2 and ueberlappt(luft, k, 0)):
+                return False
+        for a in self.bloecke:
+            if a.fehler or a.d is None:
                 continue
-            if lo[2] < b.oben + 2:
-                k = np.array([(lo[0], lo[1]), (hi[0], lo[1]), (hi[0], hi[1]), (lo[0], hi[1])])
-                if ueberlappt(saeule, k, 2):
-                    return False
+            if a.oben > oben and ueberlappt(luft, a.saeule()):
+                return False
+            if a.seite and (ueberlappt(luft, a.konsole(e)) or ueberlappt(a.luftraum(e), konsole)
+                            or ueberlappt(luft, a.luftraum(e))):
+                return False
         return True
+
+    def _griffe_frei(self, b):
+        """Der neue Block steht keinem schon gesetzten Spanner im Weg."""
+        return not any(a.seite and not a.fehler and b.oben > a.konsole_oben(self.e) and ueberlappt(a.luftraum(self.e), b.saeule())
+                       for a in self.bloecke)
+
+    def _stelle(self, b, spanner, seite=0):
+        """Block verankern. Mit Spanner werden beide Seiten versucht."""
+        if not self._griffe_frei(b):
+            b.fehler = "Ein Schnellspanner ist im Weg."
+            return
+        erste = seite or 1
+        for b.seite in ((erste,) if self.nur_seite else (erste, -erste)) if spanner else (0,):
+            if (not b.seite or self._spanner_frei(b)) and (self.ohne_fuss or self._befestige(b)):
+                return
+        # Die gewünschte Seite bleibt stehen, damit die Oberfläche die Wahl weiter anzeigt
+        b.seite = erste if spanner else 0
+        b.fehler = "Kein Platz für Schnellspanner oder Tischlöcher." if spanner else "Keine zwei freien Tischlöcher in der Nähe."
+
+    def _raster(self, lo, hi):
+        e = self.e
+        i0, j0 = np.maximum(np.ceil((lo - e.rand) / e.raster), 0).astype(int)
+        i1, j1 = np.minimum(np.floor((hi - e.rand) / e.raster), (self.nx - 1, self.ny - 1)).astype(int)
+        return [((i, j), self._loch(i, j)) for i in range(int(i0), int(i1) + 1) for j in range(int(j0), int(j1) + 1)]
+
+    def _loch_frei(self, p, risse):
+        """Platz für den Bolzenkopf neben den Säulen und unter tief liegenden Rohren."""
+        kopf = self.e.bolzenkopf / 2
+        return all(abstand(p, r) >= kopf + 1 for r in risse) and not (
+            (np.hypot(*(self.pp[:, :2] - p).T) < kopf + self.pr) & (self.pp[:, 2] - self.pr < self.e.fuss + 35)).any()
 
     def _befestige(self, b):
         """Zwei Rasterlöcher wählen, die neben der Säule liegen und wenig Fuß brauchen."""
-        e, m = self.e, b.saeule_mitte
-        kopf, steg = e.bolzenkopf / 2, e.bolzenloch / 2 + 11
-        weit = max(b.laenge, b.breite) / 2 + kopf + 1.5 * e.raster
-        moeglich = []
-        for i in range(max(0, math.ceil((m[0] - weit - e.rand) / e.raster)), min(self.nx - 1, math.floor((m[0] + weit - e.rand) / e.raster)) + 1):
-            for j in range(max(0, math.ceil((m[1] - weit - e.rand) / e.raster)), min(self.ny - 1, math.floor((m[1] + weit - e.rand) / e.raster)) + 1):
-                p = self._loch(i, j)
-                v = p - m[:2]
-                lokal = np.array([v @ b.laengs[:2], v @ b.quer[:2]])
-                if np.hypot(*np.maximum(np.abs(lokal) - (b.laenge / 2, b.breite / 2), 0)) < kopf + 1:
-                    continue
-                # Bolzenkopf braucht Höhe unter tief liegenden Rohren
-                if len(self.pp) and ((np.hypot(*(self.pp[:, :2] - p).T) < kopf + self.pr) & (self.pp[:, 2] - self.pr < e.fuss + 35)).any():
-                    continue
-                moeglich.append(((i, j), p, lokal))
+        e, risse = self.e, b.grundrisse(self.e)
+        # Der Fuß steht 2 mm über die Säule: keine deckungsgleichen Kanten im Volumenkörper
+        sockel = huelle(np.vstack(b.grundrisse(e, 2)))
+        m, kopf, steg = (sockel.min(0) + sockel.max(0)) / 2, e.bolzenkopf / 2, e.bolzenloch / 2 + 11
+        nachbarn = [a.fuss for a in self.bloecke if a.fuss is not None and np.hypot(*(a.saeule_mitte[:2] - m)) < 2 * e.druck_xy]
+        if any(ueberlappt(sockel, a) for a in nachbarn):
+            return False
+        moeglich = [(l, p, p - m) for l, p in self._raster(sockel.min(0) - kopf - 1.2 * e.raster, sockel.max(0) + kopf + 1.2 * e.raster)
+                    if self._loch_frei(p, risse)]
         kreis = np.array([(math.cos(w), math.sin(w)) for w in np.arange(24) * math.pi / 12]) * steg
         # Kurze Wege zuerst, bevorzugt je ein Bolzen auf gegenüberliegenden Seiten
         paare = sorted((np.linalg.norm(la) + np.linalg.norm(lb) + (0 if la @ lb < 0 else 80), n, k)
                        for n, (_, _, la) in enumerate(moeglich) for k, (_, _, lb) in enumerate(moeglich[:n]))
-        nachbarn = [a.fuss for a in self.bloecke if a.fuss is not None and np.hypot(*(a.saeule_mitte[:2] - m[:2])) < 2 * e.druck_xy]
         if b.wunsch:       # bisherige Löcher behalten, wenn sie noch passen
             paare.sort(key=lambda q: {moeglich[q[1]][0], moeglich[q[2]][0]} != b.wunsch)
-        # Der Fuß steht 2 mm über die Säule: keine deckungsgleichen Kanten im Volumenkörper
-        sockel = b.saeule(2)
-        if any(ueberlappt(sockel, a) for a in nachbarn):
-            return False
         for _, n, k in paare:
             loecher = moeglich[n][0], moeglich[k][0]
             umriss = huelle(np.vstack([sockel, moeglich[n][1] + kreis, moeglich[k][1] + kreis]))
@@ -241,7 +353,7 @@ class Planer:
     def _naht_abstand(self, p):
         return min((np.linalg.norm(s["ort"] - p) for s in self.stoesse), default=math.inf)
 
-    def auflage(self, teil, s, mulde=True, laenge=None, wunsch=None):
+    def auflage(self, teil, s, mulde=True, laenge=None, wunsch=None, spanner=False, seite=0):
         b = Block("auflage", teil.nr, s=round(float(s), 1), mulde=mulde, laenge=laenge or self.e.blocklaenge,
                   r=teil.aussen / 2, wunsch=wunsch)
         ort = self._auf_rohr(teil, s) if 0 <= s <= teil.laenge else None
@@ -255,11 +367,11 @@ class Planer:
         start = sum(a.laenge for a in teil.verlauf[:abschnitt])
         rest = min(s - start, start + teil.verlauf[abschnitt].laenge - s)
         horizontal = math.hypot(b.d[0], b.d[1])
-        if rest * horizontal < b.laenge / 2:
+        if rest * horizontal < b.laenge / 2 + 2:
             b.fehler = "Block ragt in einen Bogen oder über das Rohrende hinaus."
             return b
         b.oben = b.mitte[2] + b.r / 2 + b.laenge / 2 * abs(b.d[2]) / horizontal
-        b.breite = max(2 * (b.r + self.e.spiel) + 24, 0.25 * b.oben)
+        b.breite, b.kontakt = max(2 * (b.r + self.e.spiel) + 24, 0.25 * b.oben), b.mitte[2] + b.r / horizontal
         boden = b.mitte[2] - b.r - b.laenge / 2 * abs(b.d[2]) / horizontal
         if boden < self.e.fuss + 5:
             b.fehler = "Rohr liegt zu tief. Bitte den Abstand zum Tisch vergrößern."
@@ -267,10 +379,10 @@ class Planer:
             b.fehler = "Block wäre höher als der Druckraum."
         elif self._naht_abstand(b.mitte) < self.e.freiraum + b.laenge / 2 - 0.5:
             b.fehler = "Block steht im Freiraum einer Schweißnaht."
-        elif not self._saeule_frei(b, (teil.nr, abschnitt)):
+        elif not self._saeule_frei(b, (self.pt == (teil.nr, abschnitt)).all(1)):
             b.fehler = "Ein anderes Teil ist im Weg."
-        elif not self._befestige(b):
-            b.fehler = "Keine zwei freien Tischlöcher in der Nähe."
+        else:
+            self._stelle(b, spanner, seite)
         if boden - 18 < self.e.fuss + 5 or b.laenge < 45:
             b.mulde = False
         b.nah_an_naht = self._naht_abstand(b.mitte) - b.laenge / 2 < 60
@@ -314,35 +426,211 @@ class Planer:
         b.nah_an_naht = self._naht_abstand(p) < 60
         if b.oben > self.e.druck_z:
             b.fehler = "Anschlag wäre höher als der Druckraum."
-        elif not self._saeule_frei(b, (teil.nr, abschnitt)):
+        elif not self._saeule_frei(b, (self.pt == (teil.nr, abschnitt)).all(1), (teil.nr,)):
             b.fehler = "Ein anderes Teil ist im Weg."
-        elif not self._befestige(b):
-            b.fehler = "Keine zwei freien Tischlöcher in der Nähe."
+        else:
+            self._stelle(b, False)
         return b
+
+    def formteile(self):
+        """Verbundene Formteile, die ein Nest bekommen können."""
+        return {f"a{t.nr}": t for t in self.fest if t.art == "formteil"}
+
+    def formnest(self, teil, wunsch=None, spanner=False, seite=0):
+        """Schmale Säule mitten unter einem Formteil, oben mit dessen Negativ."""
+        e = self.e
+        b = Block("formteil", teil.nr, schluessel=f"a{teil.nr}", wunsch=wunsch)
+        naehte = [s for s in self.stoesse if teil.nr in (s["a"], s["b"])]
+        wolke = self.punkte[teil.nr]
+        flach = []
+        for s in naehte:
+            d = s["richtung"] * (1 if (wolke.mean(0) - s["ort"]) @ s["richtung"] > 0 else -1)
+            if abs(d[2]) < 0.035:
+                tief = ((wolke - s["ort"]) @ d).max()
+                for g in naehte:       # Gegenüberliegende Naht in derselben Flucht begrenzt das Nest
+                    v = g["ort"] - s["ort"]
+                    if g is not s and np.linalg.norm(np.cross(v, d)) < 1:
+                        tief = min(tief, v @ d - e.form_abstand + 1)
+                flach.append((tief, len(flach), s, d))
+        if not flach:
+            b.fehler = "Kein waagerechter Anschluss."
+            return b
+        # Durchgehende Flucht bevorzugen, sonst das längste Stück
+        durch = [f for f in flach if any(g is not f[2] and np.linalg.norm(np.cross(g["ort"] - f[2]["ort"], f[3])) < 1 for g in naehte)]
+        tief, _, s, b.d = max(durch or flach, key=lambda f: f[:2])
+        von, bis = e.form_abstand, tief - 1
+        b.laenge = min(25, bis - von)
+        if b.laenge < 8:
+            b.fehler = "Zu kurz für ein Nest zwischen den Nähten."
+            return b
+        b.mitte = s["ort"] + b.laengs * (von + bis) / 2
+        b.r = s["durchmesser"] / 2 or 8
+        if any(ueberlappt(b.saeule(), self._kasten(self.punkte[l.nr].min(0), self.punkte[l.nr].max(0)), 0)
+               and self.punkte[l.nr].min(0)[2] < wolke.max(0)[2] for l in self.lose):
+            b.fehler = "Ein loses Teil sitzt darüber."
+            return b
+        y, z = self._schnitt(teil.nr, b)
+        # Zur Seite eines Abgangs hin schmal bleiben, damit dessen Naht frei ist
+        grenzen = []
+        for v in (-1, 1):
+            g = max(v * y.min(), v * y.max()) + e.spiel + 10
+            for n in naehte:
+                w = (n["ort"] - b.mitte) @ b.quer * v
+                if w > 2:
+                    g = min(g, max(w - e.form_abstand, b.r + 3))
+            grenzen.append(max(g, b.r + 3))
+        halb = min(max(grenzen), 60)
+        # Säule mittig unter der Achse; die schmalere Seite begrenzt nur, wenn dort ein Abgang ist
+        b.mitte = b.mitte + b.quer * (min(grenzen[1], halb) - min(grenzen[0], halb)) / 2
+        b.breite = min(grenzen[0], 60) + min(grenzen[1], 60)
+        y, z = self._schnitt(teil.nr, b)
+        b.profil = self._nest(y, z, b.breite / 2)
+        mitte = np.abs(y) < b.breite / 2
+        unten = b.profil[:, 1].min()
+        b.kontakt = z[mitte].max()
+        b.oben = unten + 0.6 * (b.kontakt - unten)
+        b.nah_an_naht = True
+        if unten < e.fuss + 5:
+            b.fehler = "Formteil liegt zu tief."
+        elif b.oben > e.druck_z:
+            b.fehler = "Block wäre höher als der Druckraum."
+        elif not self._saeule_frei(b, None, (teil.nr,), 1):
+            b.fehler = "Ein anderes Teil ist im Weg."
+        else:
+            self._stelle(b, spanner, seite)
+        return b
+
+    def _schnitt(self, nr, b):
+        """Formteil im Streifen der Säule, entlang des Rohrs gesehen: dichte Punkte (quer, Höhe)."""
+        p, d = self.punkte[nr], self.dreiecke[nr]
+        lokal = np.c_[(p - b.mitte) @ b.laengs, (p - b.mitte) @ b.quer, p[:, 2]]
+        h = b.laenge / 2 + self.e.spiel
+        l = lokal[d, 0]
+        strecken = []
+        for ecken in lokal[d[(l.min(1) <= h) & (l.max(1) >= -h)]]:
+            for v in (1, -1):          # Dreieck an beiden Streifenrändern abschneiden
+                neu = []
+                for m, n in zip(ecken, np.roll(ecken, -1, axis=0)):
+                    dm, dn = h - v * m[0], h - v * n[0]
+                    if dm >= 0:
+                        neu.append(m)
+                    if dm * dn < 0:
+                        neu.append(m + (n - m) * dm / (dm - dn))
+                ecken = np.array(neu).reshape(-1, 3)
+                if not len(ecken):
+                    break
+            strecken += [(m[1:], n[1:]) for m, n in zip(ecken, np.roll(ecken, -1, axis=0))]
+        if not strecken:
+            return np.zeros(1), np.full(1, b.mitte[2])
+        q = np.concatenate([m + (n - m) * np.linspace(0, 1, int(abs(n[0] - m[0]) / 0.025) + 2)[:, None] for m, n in strecken])
+        return q[:, 0], q[:, 1]
+
+    def _nest(self, y, z, halb):
+        """Unterkante des Formteils, um das Spiel nach außen versetzt, als Linienzug über die Säulenbreite."""
+        schritt, grob = 0.05, 0.03
+        # Radius so groß, dass Raster und Vereinfachung das Spiel nie unterschreiten
+        c = self.e.spiel + schritt / 2 + grob
+        n = int(math.ceil((halb + 2) / schritt))
+        faecher = np.full(2 * n + 1, np.inf)
+        k = np.round(y / schritt).astype(int) + n
+        gut = (k >= 0) & (k <= 2 * n)
+        np.minimum.at(faecher, k[gut], z[gut])
+        w = np.arange(-n, n + 1) * schritt
+        weit = int(c / schritt)
+        tief = np.full_like(faecher, np.inf)
+        for v in range(-weit, weit + 1):
+            hoehe = math.sqrt(c ** 2 - (v * schritt) ** 2)
+            tief = np.minimum(tief, np.roll(faecher, v) - hoehe)
+        # Auch die Verbindungslinie zwischen zwei Fächern darf nicht ins Spiel ragen
+        tief = np.minimum(tief, np.minimum(np.roll(tief, 1), np.roll(tief, -1)))
+        # Lücken zwischen Netzpunkten nicht als Wand stehen lassen
+        da = np.flatnonzero(np.isfinite(tief))
+        w, tief = w[da[0]:da[-1] + 1], tief[da[0]:da[-1] + 1]
+        for i in np.flatnonzero(~np.isfinite(tief)):
+            tief[i] = min(tief[:i][np.isfinite(tief[:i])][-1], tief[i + 1:][np.isfinite(tief[i + 1:])][0])
+        punkte = np.c_[w, tief]
+        # Linienzug vereinfachen, höchstens um die eingerechnete Toleranz
+        behalten = {0, len(punkte) - 1}
+        offen = [(0, len(punkte) - 1)]
+        while offen:
+            i, j = offen.pop()
+            if j - i < 2:
+                continue
+            soll = np.interp(w[i + 1:j], [w[i], w[j]], [tief[i], tief[j]])
+            fehler = np.abs(soll - tief[i + 1:j])
+            m = int(fehler.argmax()) + i + 1
+            if fehler.max() > grob:
+                behalten.add(m)
+                offen += [(i, m), (m, j)]
+        return punkte[sorted(behalten)]
 
     def _name(self, teil):
         return f"{teil.nr} {teil.name}"
 
-    def plane(self):
-        # Kurze Rohre haben die wenigsten Möglichkeiten und kommen deshalb zuerst
-        rohre = sorted((t for t in self.fest if t.art == "rohr"), key=lambda t: t.laenge)
-        kurz = [t for t in rohre if t.laenge < 2 * (self.e.freiraum + self.e.blocklaenge)]
-        gesetzt = {t.nr: [] for t in rohre}
-        for t in kurz:
-            self._enden(t, gesetzt[t.nr])
+    def _formnester(self, spanner):
+        for t in self.formteile().values():
+            b = self.formnest(t, spanner=spanner)
+            if b.fehler and spanner:
+                b = self.formnest(t)
+                if not b.fehler:
+                    self.hinweise.append(f"Kein Platz für einen Schnellspanner an {self._name(t)}.")
+            if b.fehler:
+                self.hinweise.append(f"{self._name(t)} liegt nicht in der Form: {b.fehler}")
+            else:
+                self.bloecke.append(b)
+
+    def _anschlaege(self):
         for k, ziel in self.moegliche_anschlaege().items():
             b = self.anschlag(k, ziel)
             if b.fehler:
                 self.hinweise.append(f"Kein Anschlag an {self._name(ziel[0])}: {b.fehler}")
             else:
                 self.bloecke.append(b)
+
+    def plane(self, spanner=True):
+        """Mehrere Reihenfolgen durchspielen und die mit den wenigsten Lücken nehmen."""
+        bester = None
+        for folge in ("fka", "kaf", "akf"):
+            self.bloecke, self.hinweise = [], []
+            self._plane(spanner, folge)
+            note = self._note(spanner)
+            if bester is None or note < bester[0]:
+                bester = note, self.bloecke, self.hinweise
+            if note == 0:
+                break
+        _, self.bloecke, self.hinweise = bester
+
+    def _note(self, spanner):
+        hat = {(b.art, b.teil) for b in self.bloecke}
+        geklemmt = {b.teil for b in self.bloecke if b.seite}
+        note = 0
+        for t in self.fest:
+            fehlt = ("auflage" if t.art == "rohr" else "formteil", t.nr) not in hat
+            note += (10 if t.art == "rohr" else 5) * fehlt + 3 * (spanner and t.nr not in geklemmt)
+        return note + 6 * (len(self.moegliche_anschlaege()) - sum(b.art == "anschlag" for b in self.bloecke))
+
+    def _plane(self, spanner, folge):
+        self.spanner = spanner
+        rohre = sorted((t for t in self.fest if t.art == "rohr"), key=lambda t: t.laenge)
+        kurz = [t for t in rohre if t.laenge < 2 * (self.e.freiraum + self.e.blocklaenge)]
+        gesetzt = {t.nr: [] for t in rohre}
+        for schritt in folge:
+            if schritt == "f":
+                self._formnester(spanner)
+            elif schritt == "a":
+                self._anschlaege()
+            else:
+                for t in kurz:
+                    self._enden(t, gesetzt[t.nr])
         for t in rohre:
             if t not in kurz:
                 self._enden(t, gesetzt[t.nr])
         # Danach lange Strecken zusätzlich unterstützen
         for t in rohre:
-            for _ in range(40):
+            for runde in range(40):
                 stellen = sorted(gesetzt[t.nr])
+                if runde == 0 and stellen and spanner and not any(b.seite for b in self.bloecke if b.art == "auflage" and b.teil == t.nr):
+                    self.hinweise.append(f"Kein Platz für einen Schnellspanner an {self._name(t)}.")
                 if not stellen:
                     self.hinweise.append(f"Rohr {self._name(t)} hat keine Auflage: zu kurz oder kein Platz neben den Nähten.")
                     break
@@ -354,34 +642,43 @@ class Planer:
 
     def _enden(self, t, gesetzt):
         for wunsch in (0.0, t.laenge):
-            self._suche(t, wunsch, 0, t.laenge, gesetzt)
+            # Erst nahe am Ende mit Spanner, sonst lieber eine gute Lage ohne
+            if not (self.spanner and self._suche(t, wunsch, 0, t.laenge, gesetzt, 200, spanner=True)):
+                self._suche(t, wunsch, 0, t.laenge, gesetzt)
         if not gesetzt and self.e.blocklaenge > SCHMAL:
-            self._suche(t, t.laenge / 2, 0, t.laenge, gesetzt, laenge=SCHMAL)
+            if not (self.spanner and self._suche(t, t.laenge / 2, 0, t.laenge, gesetzt, laenge=SCHMAL, spanner=True)):
+                self._suche(t, t.laenge / 2, 0, t.laenge, gesetzt, laenge=SCHMAL)
 
-    def _suche(self, teil, wunsch, von, bis, gesetzt, weit=math.inf, laenge=None):
-        abstand = self.e.blocklaenge + 20
+    def _suche(self, teil, wunsch, von, bis, gesetzt, weit=math.inf, **art):
+        luecke = self.e.blocklaenge + 20
         for k in range(int(teil.laenge / 5) + 2):
-            for s in {wunsch - 5 * k, wunsch + 5 * k}:
-                if not von <= s <= bis or abs(s - wunsch) > weit or any(abs(s - g) < abstand for g in gesetzt):
+            for s in sorted({wunsch - 5 * k, wunsch + 5 * k}):
+                if not von <= s <= bis or abs(s - wunsch) > weit or any(abs(s - g) < luecke for g in gesetzt):
                     continue
-                b = self.auflage(teil, s, laenge=laenge)
+                b = self.auflage(teil, s, **art)
                 if not b.fehler:
                     self.bloecke.append(b)
                     gesetzt.append(b.s)
                     return True
         return False
 
-    def uebernimm(self, auflagen, anschlaege):
+    def uebernimm(self, vorgaben):
         """Vorgaben aus der Oberfläche. Unveränderte Blöcke kommen zuerst und behalten ihre Löcher."""
         rohre = {t.nr: t for t in self.fest if t.art == "rohr"}
-        ziele = self.moegliche_anschlaege()
-        loecher = lambda a: {tuple(map(int, l)) for l in a.get("raster") or ()}
-        for a in sorted([*anschlaege, *auflagen], key=lambda a: not a.get("raster")):
-            if a.get("schluessel") in ziele:
-                self.bloecke.append(self.anschlag(a["schluessel"], ziele[a["schluessel"]], loecher(a)))
+        ziele, formteile = self.moegliche_anschlaege(), self.formteile()
+        for a in sorted(vorgaben, key=lambda a: not a.get("raster")):
+            art = dict(wunsch={tuple(map(int, l)) for l in a.get("raster") or ()})
+            k = a.get("schluessel")
+            if k in ziele:
+                self.bloecke.append(self.anschlag(k, ziele[k], **art))
+                continue
+            art |= dict(spanner=bool(a.get("spanner")), seite=1 if a.get("seite", 0) > 0 else -1 if a.get("seite", 0) < 0 else 0)
+            self.nur_seite = bool(a.get("nurSeite"))
+            if k in formteile:
+                self.bloecke.append(self.formnest(formteile[k], **art))
             elif a.get("teil") in rohre and "s" in a:
                 self.bloecke.append(self.auflage(rohre[a["teil"]], float(a["s"]), bool(a.get("mulde", True)),
-                                                 SCHMAL if a.get("schmal") else None, loecher(a)))
+                                                 SCHMAL if a.get("schmal") else None, **art))
 
     # ---------- Bauen und prüfen ----------
 
@@ -393,9 +690,10 @@ class Planer:
         self.bloecke.sort(key=lambda b: (b.teil, b.art, b.s))
         for nr, b in enumerate(self.bloecke, 1):
             b.nr = nr
+            b.spanner = [_spanner(b, self.e)] if b.seite and not b.fehler else []
             if b.fehler:
                 continue
-            k = (rahmen, nr, b.art, b.teil, b.s, b.schluessel, b.mulde, b.laenge, tuple(b.loecher))
+            k = (rahmen, nr, b.art, b.teil, b.s, b.schluessel, b.mulde, b.laenge, b.seite, tuple(b.loecher))
             if k in speicher:
                 b.form, b.fehler = speicher[k]
             else:
@@ -403,6 +701,9 @@ class Planer:
                 neu[k] = b
         self._pruefe(list(neu.values()))
         speicher.update({k: (b.form, b.fehler) for k, b in neu.items()})
+        self._lose_melden()
+
+    def _lose_melden(self):
         if self.lose:
             self.hinweise.append("Lose Teile, beim Heften zurückschieben oder weglassen: " + ", ".join(self._name(t) for t in self.lose))
 
@@ -447,36 +748,87 @@ def _zylinder(p, d, r, l):
     return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*map(float, p)), gp_Dir(*map(float, d))), float(r), float(l)).Shape()
 
 
-def _baue_block(b, e, zeilen, loch):
-    saeule = [(x, y, 0) for x, y in b.saeule()]
-    form = BRepAlgoAPI_Fuse(_prisma([(x, y, 0) for x, y in b.fuss], HOCH * e.fuss), _prisma(saeule, HOCH * b.oben)).Shape()
-    abzug = []
+def _spanner(b, e):
+    """Punkte für Anzeige und Prüfung: Fuß, Druckstück, Richtung."""
+    achse = b.saeule_mitte
+    richtung = b.quer * b.seite
+    return {"kontakt": [*achse[:2], b.kontakt], "fuss": [*(achse + richtung * (e.sp_weite + e.sp_laengs / 2))[:2], b.konsole_oben(e)],
+            "richtung": richtung[:2].tolist()}
+
+
+def _saeulen(b, e):
+    form = [_prisma([(x, y, 0) for x, y in b.saeule()], HOCH * b.oben)]
+    if b.seite:
+        form.append(_prisma([(x, y, 0) for x, y in b.konsole(e)], HOCH * b.konsole_oben(e)))
+    return form
+
+
+def _aussparungen(b, e):
+    ab = []
     if b.art == "auflage":
-        r, weit = b.r + e.spiel, b.laenge + 4 * b.r
+        neigung = math.hypot(b.d[0], b.d[1])
+        r = b.r + e.spiel
+        weit = b.laenge / 2 / neigung + r * abs(b.d[2]) / neigung + 1
         a, c, n = b.mitte - b.d * weit, b.mitte + b.d * weit, b.quer * r
-        abzug += [_zylinder(a, b.d, r, 2 * weit), _prisma([a - n, c - n, c + n, a + n], HOCH * (b.oben + weit))]
-        if b.mulde:
-            g, tief = 12.5, b.mitte - HOCH * (b.r + 4)       # 25 mm breit, gut 16 mm unter dem Rohr
-            q, l = b.quer * (b.breite / 2 + 5), b.laengs * g
-            abzug += [_zylinder(tief - q, b.quer, g, b.breite + 10), _prisma([tief - q - l, tief + q - l, tief + q + l, tief - q + l], HOCH * b.oben)]
-        flaeche, rechts, aussen, platz = b.mitte - b.quer * b.breite / 2, b.laengs, -b.quer, b.laenge
-        decke = b.mitte[2] - b.r - 18
-    else:
-        flaeche, rechts, aussen, platz = b.mitte + b.laengs * b.laenge, b.quer, b.laengs, b.breite
-        decke = b.oben - 2
-    for i, j in b.loecher:
-        abzug.append(_zylinder((*loch(i, j), -1), HOCH, e.bolzenloch / 2, e.fuss + 2))
+        ab += [_zylinder(a, b.d, r, 2 * weit), _prisma([a - n, c - n, c + n, a + n], HOCH * (b.oben + weit))]
+    elif b.art == "formteil":
+        q = lambda y, z: b.mitte * [1, 1, 0] - b.laengs * (b.laenge / 2 + 1) + b.quer * y + HOCH * z
+        zug = [q(y, z) for y, z in b.profil]
+        oben = b.oben + 50
+        ab.append(_prisma([q(b.profil[0, 0], oben), *zug, q(b.profil[-1, 0], oben)], b.laengs * (b.laenge + 2)))
+    if b.mulde:
+        ab += _mulde(b)
+    if b.seite:
+        oben = b.konsole_oben(e)
+        for i in (0, 1) if e.sp_laengs else (0,):
+            for j in (-0.5, 0.5) if e.sp_quer else (0,):
+                p = b.saeule_mitte + b.quer * b.seite * (e.sp_weite + i * e.sp_laengs) + b.laengs * j * e.sp_quer
+                tief = min(18, oben - 3)
+                ab.append(_zylinder((p[0], p[1], oben - tief), HOCH, e.sp_loch / 2, tief + 1))
+    return ab
+
+
+def _mulde(b):
+    g, tief = 12.5, b.mitte - HOCH * (b.r + 4)       # 25 mm breit, gut 16 mm unter dem Rohr
+    q, l = b.quer * (b.breite / 2 + 5), b.laengs * g
+    return [_zylinder(tief - q, b.quer, g, b.breite + 10), _prisma([tief - q - l, tief + q - l, tief + q + l, tief - q + l], HOCH * b.oben)]
+
+
+def _verbinde(form, weitere):
+    for w in weitere:
+        form = BRepAlgoAPI_Fuse(form, w).Shape()
+    return form
+
+
+def _schneide(form, abzug):
     for w in abzug:
         form = BRepAlgoAPI_Cut(form, w).Shape()
-    schrift = _schrift(zeilen, flaeche, rechts, aussen, platz - 6, e.fuss + 3, decke)
-    if schrift is not None:
-        form = BRepAlgoAPI_Cut(form, schrift).Shape()
+    return form
+
+
+def _aufraeumen(form):
     einheit = ShapeUpgrade_UnifySameDomain(form, True, True, False)
     einheit.Build()
     return einheit.Shape()
 
 
-def _schrift(zeilen, flaeche, rechts, aussen, platz, unten, oben):
+def _baue_block(b, e, zeilen, loch):
+    form = _verbinde(_prisma([(x, y, 0) for x, y in b.fuss], HOCH * e.fuss), _saeulen(b, e))
+    form = _schneide(form, _aussparungen(b, e) + [_zylinder((*loch(i, j), -1), HOCH, e.bolzenloch / 2, e.fuss + 2) for i, j in b.loecher])
+    if b.art == "anschlag":
+        flaeche, rechts, aussen, platz = b.mitte + b.laengs * b.laenge, b.quer, b.laengs, b.breite
+        decke = b.oben - 2
+    else:
+        seite = -(b.seite or 1)       # Schrift gegenüber vom Spanner
+        flaeche, rechts, aussen, platz = b.mitte + b.quer * seite * b.breite / 2, -b.laengs * seite, b.quer * seite, b.laenge
+        decke = b.mitte[2] - b.r - 18 if b.art == "auflage" else b.profil[:, 1].min() - 2
+    schrift = _schrift(zeilen, flaeche, rechts, aussen, platz - 6, e.fuss + 3, decke)
+    if schrift is not None:
+        form = BRepAlgoAPI_Cut(form, schrift).Shape()
+    return _aufraeumen(form)
+
+
+def _schrift(zeilen, flaeche, rechts, aussen, platz, unten, oben, auf=HOCH):
     """Vertiefte Schrift, 0,8 mm tief. Die erste Zeile (Blocknummer) steht groß."""
     bau, alles = BRep_Builder(), TopoDS_Compound()
     bau.MakeCompound(alles)
@@ -486,8 +838,9 @@ def _schrift(zeilen, flaeche, rechts, aussen, platz, unten, oben):
         px = min(1.4 if i == 0 else 0.9, platz / spalten)
         if z - 7 * px < unten or px < 0.45:
             break
-        start = np.array([flaeche[0], flaeche[1], z - 7 * px]) - rechts * spalten * px / 2 - aussen * 0.8
-        raum = lambda poly: [start + rechts * x * px + HOCH * y * px for x, y in poly]
+        grund = flaeche - auf * (flaeche @ auf)
+        start = grund + auf * (z - 7 * px) - rechts * spalten * px / 2 - aussen * 0.8
+        raum = lambda poly: [start + rechts * x * px + auf * y * px for x, y in poly]
         for umriss, innen in umrisse(text):
             bau.Add(alles, _prisma(raum(umriss), aussen * 1.8, [raum(l) for l in innen]))
             leer = False

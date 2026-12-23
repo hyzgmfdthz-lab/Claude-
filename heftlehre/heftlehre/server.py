@@ -15,6 +15,7 @@ import numpy as np
 from .ausgabe import loecher, paket
 from .erkennung import analysiere
 from .lage import tischlage, vernetze
+from .negativ import Negativ
 from .schrift import saeubern
 from .step_import import LadeFehler, lade_step
 from .vorrichtung import EingabeFehler, Einstellung, Planer
@@ -43,7 +44,7 @@ def _liste(v):
 
 def auswerten(pfad):
     teile, stoesse, hinweise = analysiere(lade_step(pfad))
-    netze = [vernetze(t.form) for t in teile]
+    netze = [(vernetze(t.form) if t.art == "rohr" else vernetze(t.form, 0.02, 0.1)) for t in teile]
     alle = np.concatenate([p for p, _ in netze])
     MODELL.clear()
     MODELL.update(id=secrets.token_hex(8), teile=teile, netze=netze, stoesse=stoesse, planer=None, speicher={})
@@ -75,27 +76,46 @@ def planen(daten):
     m = _modell(daten)
     m["planer"] = None
     kopf = [saeubern(str(daten.get(k, ""))) for k in ("artikel", "revision")]
-    planer = Planer(m["teile"], m["netze"], m["stoesse"], daten["matrix"], Einstellung.aus(daten.get("einstellung", {})),
-                    set(daten.get("lose", [])))
-    if daten.get("auflagen") is None:
-        planer.plane()
-    else:
-        planer.uebernimm(daten["auflagen"], daten.get("anschlaege", []))
+    bauart, vorgabe, spanner = daten.get("bauart", "auto"), daten.get("bloecke"), bool(daten.get("spanner", True))
     if len(m["speicher"]) > 400:
         m["speicher"].clear()
-    planer.baue(kopf, m["speicher"])
+
+    def neu(klasse):
+        return klasse(m["teile"], m["netze"], m["stoesse"], daten["matrix"], Einstellung.aus(daten.get("einstellung", {})),
+                      set(daten.get("lose", [])))
+
+    def fertig(planer):
+        if vorgabe is not None:
+            planer.uebernimm(vorgabe)
+        else:
+            planer.plane(spanner)
+        planer.baue(kopf, m["speicher"])
+        return planer
+
+    if vorgabe is not None:
+        planer = fertig(neu(Planer))
+    else:
+        probe = neu(Planer)
+        groesse = np.ptp(np.concatenate([probe.punkte[t.nr] for t in probe.fest]), axis=0)[:2]
+        negativ = bauart == "negativ" or bauart == "auto" and (groesse <= 2 * probe.e.druck_xy).all()
+        planer = fertig(neu(Negativ if negativ else Planer))
+        if negativ and bauart == "auto" and any(b.fehler for b in planer.bloecke):
+            planer = fertig(neu(Planer))
+            planer.hinweise.append("Ein geschlossenes Negativ war hier nicht möglich, deshalb einzelne Blöcke.")
     m["planer"], m["kopf"] = planer, kopf
     bloecke = []
     for b in planer.bloecke:
         eintrag = {"nr": b.nr, "art": b.art, "teil": b.teil, "s": b.s, "schluessel": b.schluessel, "mulde": b.mulde,
-                   "schmal": b.art == "auflage" and b.laenge < planer.e.blocklaenge, "fehler": b.fehler}
+                   "seite": b.seite, "spanner": bool(b.seite), "schmal": b.art == "auflage" and b.laenge < planer.e.blocklaenge, "fehler": b.fehler}
         if b.form is not None:
             punkte, dreiecke = vernetze(b.form)
             eintrag |= {"punkte": _b64(punkte, "<f4"), "dreiecke": _b64(dreiecke, "<u4"), "loecher": loecher(b), "raster": b.loecher,
                         "bolzen": [_liste(planer._loch(*l)) for l in b.loecher], "marke": _liste((*b.saeule_mitte[:2], b.oben)),
+                        "spannerlage": [{k: _liste(v) for k, v in s.items()} for s in b.spanner],
                         "material": "ASA" if b.nah_an_naht else "PETG", "masse": [round(float(w)) for w in np.ptp(punkte, axis=0)]}
         bloecke.append(eintrag)
-    return {"bloecke": bloecke, "hinweise": planer.hinweise, "anschlaege_moeglich": list(planer.moegliche_anschlaege())}
+    return {"bloecke": bloecke, "hinweise": planer.hinweise, "negativ": isinstance(planer, Negativ),
+            "moeglich": [*planer.moegliche_anschlaege(), *planer.formteile()]}
 
 
 def exportieren(daten):

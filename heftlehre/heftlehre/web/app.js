@@ -2,7 +2,10 @@ import * as THREE from './lib/three.module.min.js';
 import { OrbitControls } from './lib/OrbitControls.js';
 
 const $ = (id) => document.getElementById(id);
-const FARBE = { rohr: 0x4d8fb3, formteil: 0x8b9499, wahl: 0xf0a030, auflage: 0x6fa287, anschlag: 0xb58a4a, fehler: 0xc23b31, stumpf: 0xd0342c, einsteck: 0xd0342c, pruefen: 0x7a3fb0 };
+const FARBE = { rohr: 0x4d8fb3, formteil: 0x8b9499, wahl: 0xf0a030, auflage: 0x6fa287, formteil_block: 0x4f8f9a, anschlag: 0xb58a4a, segment: 0x6fa287, fehler: 0xc23b31, stumpf: 0xd0342c, einsteck: 0xd0342c, pruefen: 0x7a3fb0 };
+const ART = { auflage: 'Auflage', anschlag: 'Anschlag', formteil: 'Formnest' };
+const MASSE = ['spiel', 'spiel_anschlag', 'freiraum', 'form_abstand', 'stuetzweite', 'blocklaenge', 'fuss', 'bolzenloch', 'bolzenkopf',
+  'sp_laengs', 'sp_quer', 'sp_loch', 'sp_weite', 'sp_hoehe', 'sp_griff'];
 const STOSS = { stumpf: 'Rohrende stumpf', einsteck: 'Rohr eingesteckt', pruefen: 'Formteile, bitte prüfen: Naht oder nur Kontakt?' };
 const zahl = (x, n = 1) => x.toLocaleString('de-DE', { maximumFractionDigits: n });
 
@@ -75,6 +78,8 @@ const puffer = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buf
 /* ---------- Vorrichtung ---------- */
 const vorrichtung = new THREE.Group();
 szene.add(vorrichtung);
+const spanner = new THREE.Group();
+szene.add(spanner);
 let bloecke = [], blockNetze = [], anfrageNr = 0;
 
 function leere(g) {
@@ -85,6 +90,7 @@ function leere(g) {
 function verwerfeBloecke(text = '') {
   anfrageNr++;
   leere(vorrichtung);
+  leere(spanner);
   bloecke = []; blockNetze = [];
   $('vorrichtung').hidden = true;
   $('planHinweise').replaceChildren();
@@ -105,7 +111,7 @@ function schild(text) {
   return sp;
 }
 const blockName = (b) => `B${String(b.nr).padStart(2, '0')}`;
-const farbeVon = (b) => (b.fehler ? FARBE.fehler : FARBE[b.art]);
+const farbeVon = (b) => (b.fehler ? FARBE.fehler : FARBE[b.art === 'formteil' ? 'formteil_block' : b.art]);
 
 async function rufe(pfad, daten) {
   const antwort = await fetch(pfad, { method: 'POST', headers: { 'X-Heftlehre': '1' }, body: JSON.stringify(daten) });
@@ -122,21 +128,23 @@ async function plane(liste = null) {
   status.textContent = 'Blöcke werden berechnet …';
   $('planen').disabled = $('export').disabled = true;
   const einstellung = { raster: mass.r, rand: mass.rand, tisch_l: mass.L, tisch_b: mass.B };
-  for (const id of ['spiel', 'spiel_anschlag', 'freiraum', 'stuetzweite', 'blocklaenge', 'fuss', 'bolzenloch', 'bolzenkopf']) einstellung[id] = feld(id);
+  for (const id of MASSE) einstellung[id] = feld(id);
   const e = gruppe.userData.lage.elements;
   try {
     const d = await rufe('/api/planen', {
       id: modell.id, einstellung, artikel: $('artikel').value, revision: $('revision').value,
       matrix: [0, 1, 2].map((z) => [e[z], e[z + 4], e[z + 8], e[z + 12]]),
       lose: modell.teile.filter((t) => t.lose).map((t) => t.nr),
-      auflagen: liste && liste.filter((b) => b.art === 'auflage').map(({ teil, s, mulde, schmal, raster }) => ({ teil, s, mulde, schmal, raster })),
-      anschlaege: liste ? liste.filter((b) => b.art === 'anschlag').map(({ schluessel, raster }) => ({ schluessel, raster })) : [],
+      bauart: $('bauart').value, spanner: $('spanner').checked,
+      bloecke: liste && liste.map(({ teil, s, mulde, schmal, spanner, seite, nurSeite, schluessel, raster }) => ({ teil, s, mulde, schmal, spanner, seite, nurSeite, schluessel, raster })),
     });
     if (nr !== anfrageNr) return;
     zeigeBloecke(d);
-    const fehler = d.bloecke.filter((b) => b.fehler).length;
+    const fehler = d.bloecke.filter((b) => b.fehler).length, anzahl = d.bloecke.reduce((n, b) => n + b.spannerlage.length, 0);
+    const was = d.negativ ? `Negativ aus ${d.bloecke.length} ${d.bloecke.length === 1 ? 'Stück' : 'Segmenten'}` : `${d.bloecke.length} Blöcke`;
+    const rat = d.negativ ? 'Bitte Bauart „Einzelne Blöcke“ wählen oder die Lage ändern.' : 'Bitte verschieben oder löschen.';
     status.className = fehler ? 'fehler' : '';
-    status.textContent = `${d.bloecke.length} Blöcke` + (fehler ? `, davon ${fehler} mit Fehler. Bitte verschieben oder löschen.` : '. Sitz und Herausheben geprüft.');
+    status.textContent = was + (fehler ? `, davon ${fehler} mit Fehler. ${rat}` : `, ${anzahl} Schnellspanner. Sitz und Herausheben geprüft.`);
     $('export').disabled = fehler > 0 || !d.bloecke.length;
   } catch (f) {
     if (nr !== anfrageNr) return;
@@ -147,11 +155,37 @@ async function plane(liste = null) {
   $('planen').disabled = false;
 }
 
+/** Vereinfachter Schnellspanner in Spannstellung: Fuß, Arm, Druckstück, Griff */
+function zeichneSpanner({ kontakt, fuss, richtung }) {
+  const stahl = new THREE.MeshStandardMaterial({ color: 0xc9ced1, roughness: 0.35, metalness: 0.5 });
+  const griff = new THREE.MeshStandardMaterial({ color: 0xe8b91c, roughness: 0.6 });
+  const g = new THREE.Group(), weit = Math.hypot(fuss[0] - kontakt[0], fuss[1] - kontakt[1]), arm = kontakt[2] + 22 - fuss[2];
+  const teil = (l, b, h, x, z, material) => {
+    const n = new THREE.Mesh(new THREE.BoxGeometry(l, b, h), material);
+    n.position.set(x, 0, z);
+    g.add(n);
+  };
+  teil(feld('sp_laengs') + 12, feld('sp_quer') + 10, 3, 0, 1.6, stahl);
+  teil(16, 14, arm, 0, arm / 2, stahl);
+  teil(weit + 14, 9, 6, -weit / 2, arm, stahl);
+  teil(feld('sp_griff'), 14, 10, feld('sp_griff') / 2 + 6, arm + 4, griff);
+  const stift = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 22, 16), griff);
+  stift.rotation.x = Math.PI / 2;
+  stift.position.set(-weit, 0, arm - 11);
+  g.add(stift);
+  g.position.set(...fuss);
+  g.rotation.z = Math.atan2(richtung[1], richtung[0]);
+  spanner.add(g);
+}
+
 function zeigeBloecke(d) {
   leere(vorrichtung);
   if (wahl?.startsWith('b')) wahl = null;
   bloecke = d.bloecke;
-  bloecke.moeglich = d.anschlaege_moeglich;
+  bloecke.moeglich = d.negativ ? [] : d.moeglich;
+  bloecke.negativ = d.negativ;
+  $('neu').hidden = d.negativ;
+  leere(spanner);
   blockNetze = [];
   const bolzen = new THREE.MeshStandardMaterial({ color: 0xd9860a, roughness: 0.4, metalness: 0.4 });
   for (const b of bloecke) {
@@ -170,6 +204,7 @@ function zeigeBloecke(d) {
       k.position.set(x, y, (feld('fuss') + 20) / 2 - 12);
       vorrichtung.add(k);
     }
+    for (const k of b.spannerlage) zeichneSpanner(k);
     const s = schild(blockName(b));
     s.position.set(b.marke[0], b.marke[1], b.marke[2] + 30);
     vorrichtung.add(s);
@@ -184,10 +219,12 @@ function zeichneBlockliste() {
   $('bloecke').replaceChildren();
   for (const b of bloecke) {
     const t = modell.teile[b.teil - 1];
-    const zeilen = [`${b.art === 'anschlag' ? 'Anschlag' : 'Auflage'} an ${t.nr} ${t.name}`];
+    const zeilen = [b.art === 'segment' ? 'Segment des Negativs' : `${ART[b.art]} an ${t.nr} ${t.name}`];
+    if (b.spannerlage.length) zeilen.push(b.spannerlage.length === 1 ? 'mit Halter für Schnellspanner' : `mit Haltern für ${b.spannerlage.length} Schnellspanner`);
     if (b.masse) zeilen.push(`${b.masse.join(' × ')} mm, Vorschlag ${b.material}`);
     const li = eintrag('bloecke', `b${b.nr}`, `${blockName(b)}${b.loecher ? `  in Loch ${b.loecher.join(' + ')}` : ''}`, zeilen);
     if (b.fehler) li.firstChild.append(Object.assign(document.createElement('small'), { className: 'fehler', textContent: b.fehler }));
+    if (bloecke.negativ) continue;
     const zeile = document.createElement('div');
     zeile.className = 'einstellen';
     if (b.art === 'auflage') {
@@ -205,6 +242,18 @@ function zeichneBlockliste() {
       l3.append(schmal, ' schmal');
       zeile.append(l1, l2, l3);
     }
+    if (b.art !== 'anschlag') {
+      const l = document.createElement('label'), k = document.createElement('input');
+      Object.assign(k, { type: 'checkbox', checked: b.spanner });
+      k.onchange = () => { b.spanner = k.checked; b.raster = null; plane(bloecke); };
+      l.append(k, ' Spanner');
+      zeile.append(l);
+      if (b.spanner) {
+        const seite = Object.assign(document.createElement('button'), { textContent: 'Seite tauschen' });
+        seite.onclick = () => { b.seite = -b.seite; b.nurSeite = true; b.raster = null; plane(bloecke); };
+        zeile.append(seite);
+      }
+    }
     const weg = Object.assign(document.createElement('button'), { textContent: 'Löschen' });
     weg.setAttribute('aria-label', `${blockName(b)} löschen`);
     weg.onclick = () => plane(bloecke.filter((x) => x !== b));
@@ -214,8 +263,8 @@ function zeichneBlockliste() {
   const da = new Set(bloecke.map((b) => b.schluessel));
   $('fehlende').replaceChildren(...(bloecke.moeglich ?? []).filter((k) => !da.has(k)).map((k) => {
     const t = modell.teile[parseInt(k.slice(1), 10) - 1];
-    const knopf = Object.assign(document.createElement('button'), { textContent: `Anschlag an ${t.nr} ${t.name}${k[0] === 'r' ? `, Ende ${k.split('-')[1]}` : ''} ergänzen` });
-    knopf.onclick = () => plane([...bloecke, { art: 'anschlag', schluessel: k }]);
+    const knopf = Object.assign(document.createElement('button'), { textContent: `${k[0] === 'a' ? 'Formnest' : 'Anschlag'} an ${t.nr} ${t.name}${k[0] === 'r' ? `, Ende ${k.split('-')[1]}` : ''} ergänzen` });
+    knopf.onclick = () => plane([...bloecke, { art: k[0] === 'a' ? 'formteil' : 'anschlag', schluessel: k }]);
     return knopf;
   }));
 }
@@ -306,7 +355,7 @@ function lege() {
   const box = gedrehteBox(), g = box.getSize(new THREE.Vector3());
   const x = feld('lageX'), y = feld('lageY');
   gruppe.userData.lage = new THREE.Matrix4().makeTranslation(x - box.min.x, y - box.min.y, feld('hoehe') - box.min.z).multiply(drehung);
-  verwerfeBloecke(bloecke.length ? 'Lage geändert. Bitte die Auflagen neu vorschlagen.' : '');
+  verwerfeBloecke(bloecke.length ? 'Lage geändert. Bitte die Vorrichtung neu vorschlagen.' : '');
   hebe();
   const passt = x >= 0 && y >= 0 && x + g.x <= mass.L && y + g.y <= mass.B;
   $('masse').textContent = `Größe in dieser Lage: ${zahl(g.x, 0)} × ${zahl(g.y, 0)} × ${zahl(g.z, 0)} mm. `
@@ -379,7 +428,7 @@ function baueListen() {
       const li = eintrag('formteile', `t${t.nr}`, `${t.nr}  ${t.name}`, [], t.hinweise);
       const l = document.createElement('label'), k = document.createElement('input');
       Object.assign(k, { type: 'checkbox', checked: t.lose });
-      k.onchange = () => { t.lose = k.checked; if (bloecke.length) verwerfeBloecke('Bitte die Auflagen neu vorschlagen.'); zeichne(); };
+      k.onchange = () => { t.lose = k.checked; if (bloecke.length) verwerfeBloecke('Bitte die Vorrichtung neu vorschlagen.'); zeichne(); };
       l.className = 'lose';
       l.append(k, ' loses Teil (z. B. Überwurfmutter)');
       li.append(l);
@@ -480,8 +529,9 @@ $('export').onclick = speichere;
 $('heben').oninput = hebe;
 $('zeigeRohre').onchange = (e) => { gruppe.visible = e.target.checked; zeichne(); };
 $('zeigeBloecke').onchange = (e) => { vorrichtung.visible = e.target.checked; zeichne(); };
-for (const id of ['spiel', 'spiel_anschlag', 'freiraum', 'stuetzweite', 'blocklaenge', 'fuss', 'bolzenloch', 'bolzenkopf', 'artikel', 'revision'])
-  $(id).onchange = () => { if (bloecke.length) plane(bloecke); };
+for (const id of [...MASSE, 'artikel', 'revision']) $(id).onchange = () => { if (bloecke.length) plane(bloecke.negativ ? null : bloecke); };
+for (const id of ['bauart', 'spanner']) $(id).onchange = () => { if (bloecke.length) plane(); };
+$('zeigeSpanner').onchange = (e) => { spanner.visible = e.target.checked; zeichne(); };
 
 baueTisch();
 requestAnimationFrame(() => blick('tisch'));

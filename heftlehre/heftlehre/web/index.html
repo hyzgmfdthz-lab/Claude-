@@ -36,6 +36,12 @@
       <div class="felder">
         <label>Artikelnummer<input id="artikel" maxlength="16" autocomplete="off"></label>
         <label>Revision<input id="revision" maxlength="16" autocomplete="off"></label>
+        <label class="breit">Bauart<select id="bauart">
+          <option value="auto">Automatisch (klein: Negativ, groß: Blöcke)</option>
+          <option value="bloecke">Einzelne Blöcke</option>
+          <option value="negativ">Geschlossenes Negativ</option>
+        </select></label>
+        <label class="breit haken"><input type="checkbox" id="spanner" checked> Halter für Schnellspanner einplanen</label>
         <label>Spiel rundum (mm)<input type="number" id="spiel" value="0.5" min="0.05" max="3" step="0.05"></label>
         <label>Spiel am Anschlag (mm)<input type="number" id="spiel_anschlag" value="0.5" min="0" max="5" step="0.05"></label>
       </div>
@@ -43,6 +49,7 @@
         <summary>Weitere Maße</summary>
         <div class="felder">
           <label>Freiraum zur Naht<input type="number" id="freiraum" value="35" min="5" max="200"></label>
+          <label>Formnest bis Naht<input type="number" id="form_abstand" value="10" min="3" max="50"></label>
           <label>Größte Stützweite<input type="number" id="stuetzweite" value="600" min="100" max="3000" step="50"></label>
           <label>Blocklänge am Rohr<input type="number" id="blocklaenge" value="50" min="20" max="150"></label>
           <label>Dicke Fußplatte<input type="number" id="fuss" value="12" min="4" max="60"></label>
@@ -50,7 +57,19 @@
           <label>Platz für Bolzenkopf Ø<input type="number" id="bolzenkopf" value="36" min="10" max="80"></label>
         </div>
       </details>
-      <button id="planen" class="haupt">Auflagen vorschlagen</button>
+      <details>
+        <summary>Maße des Schnellspanners</summary>
+        <p class="klein">Vorgaben sind Richtwerte für einen kleinen Waagerechtspanner. Bitte am vorhandenen Spanner nachmessen.</p>
+        <div class="felder">
+          <label>Lochabstand in Armrichtung<input type="number" id="sp_laengs" value="14" min="0" max="100" step="0.1"></label>
+          <label>Lochabstand quer<input type="number" id="sp_quer" value="19" min="0" max="100" step="0.1"></label>
+          <label>Schraubloch Ø<input type="number" id="sp_loch" value="4.2" min="1" max="12" step="0.1"></label>
+          <label>Druckstück bis vorderes Loch<input type="number" id="sp_weite" value="42" min="15" max="200"></label>
+          <label>Druckstück über Spannerfuß<input type="number" id="sp_hoehe" value="19" min="0" max="120"></label>
+          <label>Platz für Griff dahinter<input type="number" id="sp_griff" value="60" min="0" max="300"></label>
+        </div>
+      </details>
+      <button id="planen" class="haupt">Vorrichtung vorschlagen</button>
       <p id="planStatus" role="status"></p>
       <ul id="planHinweise" class="hinweise"></ul>
       <div id="vorrichtung" hidden>
@@ -83,6 +102,7 @@
   <div id="anzeige" hidden>
     <label><input type="checkbox" id="zeigeRohre" checked> Baugruppe</label>
     <label><input type="checkbox" id="zeigeBloecke" checked> Blöcke</label>
+    <label id="spannerSchalter"><input type="checkbox" id="zeigeSpanner" checked> Spanner</label>
     <label>Baugruppe anheben <input type="range" id="heben" min="0" max="400" value="0"></label>
   </div>
   <output id="loch" hidden></output>
