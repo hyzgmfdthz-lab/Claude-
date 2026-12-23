@@ -1,0 +1,12 @@
+# Vertrauliche Konstruktionsdaten gehören nie ins Repository
+*.[sS][tT][eE][pP]
+*.[sS][tT][pP]
+*.[iI][gG][sS]
+*.[iI][gG][eE][sS]
+*.[sS][lL][dD]*
+*.[pP][dD][fF]
+*.3mf
+*.stl
+!beispiel/beispiel-erfunden.step
+.venv/
+__pycache__/

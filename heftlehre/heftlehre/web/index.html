@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heftlehre</title>
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<aside>
+  <header>
+    <h1>Heftlehre</h1>
+    <p>Läuft nur auf diesem Rechner</p>
+  </header>
+  <label class="datei" id="ablage">STEP-Datei öffnen
+    <input type="file" id="datei" accept=".step,.stp">
+  </label>
+  <p id="status" role="status">Datei auswählen oder ins Fenster ziehen.</p>
+  <ul id="hinweise"></ul>
+  <div id="ergebnis" hidden>
+    <section>
+      <h2>Lage auf dem Tisch</h2>
+      <div class="reihe">
+        <button data-dreh="x">um X 90°</button><button data-dreh="y">um Y 90°</button><button data-dreh="z">um Z 90°</button>
+      </div>
+      <div class="felder">
+        <label>X (mm)<input type="number" id="lageX" step="50"></label>
+        <label>Y (mm)<input type="number" id="lageY" step="50"></label>
+        <label>Abstand zum Tisch<input type="number" id="hoehe" step="5" min="0" value="60"></label>
+      </div>
+      <button id="vorschlag">Vorschlag wiederherstellen</button>
+      <p id="masse"></p>
+    </section>
+    <section><h2 id="titelRohre"></h2><ul id="rohre" class="liste"></ul></section>
+    <section><h2 id="titelStoesse"></h2><ul id="stoesse" class="liste"></ul></section>
+    <section><h2 id="titelFormteile"></h2><ul id="formteile" class="liste"></ul></section>
+  </div>
+  <details>
+    <summary>Tisch einstellen</summary>
+    <div class="felder">
+      <label>Länge<input type="number" id="tischL" value="6000" min="500" step="50"></label>
+      <label>Breite<input type="number" id="tischB" value="2000" min="500" step="50"></label>
+      <label>Raster<input type="number" id="raster" value="50" min="25"></label>
+      <label>Bohrung Ø<input type="number" id="bohrung" value="16" min="5"></label>
+      <label>Rand bis 1. Loch<input type="number" id="rand" value="50" min="10"></label>
+    </div>
+  </details>
+</aside>
+<main id="ansicht">
+  <nav>
+    <button data-blick="schraeg">Schräg</button><button data-blick="oben">Oben</button>
+    <button data-blick="vorn">Vorn</button><button data-blick="tisch">Ganzer Tisch</button>
+  </nav>
+  <output id="loch" hidden></output>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
