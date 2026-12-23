@@ -16,7 +16,7 @@
     <input type="file" id="datei" accept=".step,.stp">
   </label>
   <p id="status" role="status">Datei auswählen oder ins Fenster ziehen.</p>
-  <ul id="hinweise"></ul>
+  <ul id="hinweise" class="hinweise"></ul>
   <div id="ergebnis" hidden>
     <section>
       <h2>Lage auf dem Tisch</h2>
@@ -30,6 +30,35 @@
       </div>
       <button id="vorschlag">Vorschlag wiederherstellen</button>
       <p id="masse"></p>
+    </section>
+    <section>
+      <h2>Vorrichtung</h2>
+      <div class="felder">
+        <label>Artikelnummer<input id="artikel" maxlength="16" autocomplete="off"></label>
+        <label>Revision<input id="revision" maxlength="16" autocomplete="off"></label>
+        <label>Spiel rundum (mm)<input type="number" id="spiel" value="0.5" min="0.05" max="3" step="0.05"></label>
+        <label>Spiel am Anschlag (mm)<input type="number" id="spiel_anschlag" value="0.5" min="0" max="5" step="0.05"></label>
+      </div>
+      <details>
+        <summary>Weitere Maße</summary>
+        <div class="felder">
+          <label>Freiraum zur Naht<input type="number" id="freiraum" value="35" min="5" max="200"></label>
+          <label>Größte Stützweite<input type="number" id="stuetzweite" value="600" min="100" max="3000" step="50"></label>
+          <label>Blocklänge am Rohr<input type="number" id="blocklaenge" value="50" min="20" max="150"></label>
+          <label>Dicke Fußplatte<input type="number" id="fuss" value="12" min="4" max="60"></label>
+          <label>Bolzenloch Ø<input type="number" id="bolzenloch" value="16.4" min="5" max="40" step="0.1"></label>
+          <label>Platz für Bolzenkopf Ø<input type="number" id="bolzenkopf" value="36" min="10" max="80"></label>
+        </div>
+      </details>
+      <button id="planen" class="haupt">Auflagen vorschlagen</button>
+      <p id="planStatus" role="status"></p>
+      <ul id="planHinweise" class="hinweise"></ul>
+      <div id="vorrichtung" hidden>
+        <ul id="bloecke" class="liste"></ul>
+        <button id="neu">Auflage auf gewähltem Rohr ergänzen</button>
+        <div id="fehlende"></div>
+        <button id="export" class="haupt">Druckdateien und Aufstellplan speichern</button>
+      </div>
     </section>
     <section><h2 id="titelRohre"></h2><ul id="rohre" class="liste"></ul></section>
     <section><h2 id="titelStoesse"></h2><ul id="stoesse" class="liste"></ul></section>
@@ -51,6 +80,11 @@
     <button data-blick="schraeg">Schräg</button><button data-blick="oben">Oben</button>
     <button data-blick="vorn">Vorn</button><button data-blick="tisch">Ganzer Tisch</button>
   </nav>
+  <div id="anzeige" hidden>
+    <label><input type="checkbox" id="zeigeRohre" checked> Baugruppe</label>
+    <label><input type="checkbox" id="zeigeBloecke" checked> Blöcke</label>
+    <label>Baugruppe anheben <input type="range" id="heben" min="0" max="400" value="0"></label>
+  </div>
   <output id="loch" hidden></output>
 </main>
 <script type="module" src="app.js"></script>

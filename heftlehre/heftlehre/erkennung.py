@@ -233,6 +233,9 @@ def untersuche(nr, name, form):
     verlauf = _zusammenfassen(verlauf)
     if sum(s.laenge for s in verlauf) < MINDESTLAENGE * 2 * r:
         return teil
+    # Abzweigende Stutzen gleichen Durchmessers: T-Stück oder Winkel, kein Rohr
+    if not vollstaendig and sum(s.laenge for s in abschnitte) < 10 * 2 * r:
+        return teil
     innen = [k for k in konkav if k < r]
     teil.art, teil.aussen, teil.verlauf = "rohr", 2 * r, verlauf
     teil.innen = 2 * max(innen, key=konkav.get) if innen else 0.0

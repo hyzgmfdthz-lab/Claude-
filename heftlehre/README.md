@@ -1,25 +1,46 @@
 # Heftlehre
 
-Lokales Werkzeug, das aus einer STEP-Datei einer Rohrbaugruppe eine 3D-gedruckte
-Heftvorrichtung für einen Lochtisch ableiten soll.
-
-## Stand: Schritt 1 von 4
+Lokales Werkzeug, das aus der STEP-Datei einer Rohrbaugruppe eine 3D-gedruckte
+Heftvorrichtung für einen Lochtisch ableitet.
 
 | Schritt | Inhalt | Stand |
 |---|---|---|
-| 1 | STEP laden, Rohre, Bögen und Stoßstellen erkennen, Baugruppe in 3D auf dem Lochtisch zeigen | fertig, noch nicht an echter Rohrbaugruppe geprüft |
-| 2 | Auflageblöcke mit Spiel, Freiraum an Nähten, Griffmulden, D16-Aufnahme, 3D-Aufbau mit Lochzuordnung | offen |
-| 3 | 3MF je Block (Druck per USB), Beschriftung, Aufstellplan | offen |
+| 1 | STEP laden, Rohre, Bögen und Stoßstellen erkennen, 3D-Ansicht auf dem Lochtisch | fertig |
+| 2 | Auflageblöcke und Anschläge mit Spiel, Freiraum an Nähten, Griffmulden, D16-Löchern | fertig |
+| 3 | 3MF und STEP je Block, Beschriftung, Aufstellplan | fertig |
 | 4 | geschlossenes Negativ für kleine Baugruppen, Übergabe an den Drucker per LAN | offen |
 
-Es werden noch **keine Druckdaten** erzeugt.
+**Geprüft ist alles nur rechnerisch an sechs erfundenen Baugruppen.** Offen sind ein Versuch mit
+einer echten STEP-Datei, ein Probedruck und ein Versuch am Tisch. Vor dem ersten Einsatz die
+Vorrichtung nachmessen.
+
+## Ablauf
+
+1. STEP-Datei öffnen und die erkannten Rohre und Stoßstellen kontrollieren.
+2. Lage auf dem Tisch prüfen. Überwurfmuttern und Druckschrauben als „loses Teil“ markieren.
+3. Artikelnummer, Revision und Spiel eintragen, dann „Auflagen vorschlagen“.
+4. Blöcke bei Bedarf verschieben, löschen oder ergänzen. Mit „Baugruppe anheben“ den Aufbau ansehen.
+5. „Druckdateien und Aufstellplan speichern“. Die ZIP-Datei enthält `Druck/*.3mf` für den Slicer,
+   `STEP/*.step` zum Nacharbeiten im CAD und `Aufstellplan.html` zum Drucken.
+
+## Wie die Blöcke entstehen
+
+- Je Rohr eine Auflage nahe an beiden Enden, dazwischen so viele, dass die Stützweite eingehalten ist.
+- Block und Schweißnaht haben mindestens den eingestellten Freiraum (Vorgabe 35 mm).
+- Jeder Block sitzt mit zwei Bolzen in Rasterlöchern. Die Lochnamen werden abgezählt, der Abstand
+  der ersten Lochreihe zur Tischkante spielt für die Genauigkeit keine Rolle.
+- Anschläge stehen an freien Rohrenden und an Formteilen mit nur einer Verbindung.
+- Nach dem Bauen wird jeder Block mit den CAD-Körpern verschnitten: in Einbaulage und um 3, 12 und
+  40 mm angehoben. Berührt er ein festes Teil, wird er rot und der Export ist gesperrt.
+- ASA wird für Blöcke unter 60 mm Abstand zur Naht vorgeschlagen, sonst PETG. Das ist eine
+  Faustregel und kein Nachweis der Wärmebelastung.
 
 ## Starten unter Windows
 
 1. Python 3 (64 Bit) muss installiert sein. Entwickelt und getestet mit 3.13.
 2. `Heftlehre-starten.bat` doppelklicken. Beim ersten Mal werden die Bibliotheken aus dem
    Internet geladen (rund 450 MB), danach ist keine Verbindung mehr nötig.
-3. Zum Ausprobieren `beispiel/beispiel-erfunden.step` öffnen (frei erfundene Maße).
+3. Zum Ausprobieren eine der Dateien `beispiel/erfunden-*.step` öffnen (frei erfundene Maße).
 
 STEP-Export aus SolidWorks: als Baugruppe mit Einzelteilen und Volumenkörpern (AP214 oder AP242).
 
@@ -29,6 +50,7 @@ STEP-Export aus SolidWorks: als Baugruppe mit Einzelteilen und Volumenkörpern (
 - Kein Konto, keine Telemetrie, keine Updates, keine Verbindung nach außen. Die Seite lädt alles
   vom lokalen Programm; eine Content-Security-Policy sperrt fremde Adressen im Browser.
 - Anfragen mit fremdem `Host` oder ohne eigenen Header werden abgelehnt.
+- Die geladene Baugruppe bleibt nur im Arbeitsspeicher, bis das Programm endet.
 - Die STEP-Datei liegt nur während des Einlesens in einem temporären Ordner und wird dann gelöscht.
 - Prüfung: nach der Einrichtung das Netzwerk trennen, Programm starten, Datei laden.
 - Für die geplante LAN-Übergabe an den Drucker (Schritt 4) kommt später eine Verbindung im
@@ -40,16 +62,20 @@ STEP-Export aus SolidWorks: als Baugruppe mit Einzelteilen und Volumenkörpern (
 | NumPy | Berechnung | BSD |
 | three.js 0.170 (liegt bei, Importpfad in `OrbitControls.js` angepasst) | 3D-Anzeige | MIT |
 
-## Grenzen der Erkennung
+## Grenzen
 
 - Verschmolzene Körper lassen sich nicht in Rohre und Fittings trennen.
 - Berühren sich zwei Formteile flächig, meldet das Werkzeug nur „bitte prüfen“, denn dort kann
   geschweißt oder geschraubt sein. Andere Kontakte zwischen Formteilen erkennt es nicht.
 - IGES wird nicht gelesen.
-- Der Abstand vom Tischrand zum ersten Loch (50 mm) ist eine Annahme und muss nachgemessen werden.
+- Senkrechte und sehr steile Rohrstücke bekommen keine Auflage, Anschläge gibt es nur an waagerechten Enden.
+- Ventile und andere Formteile werden nicht eigens abgestützt, ihre Drehlage ist nicht gesichert.
+- Schnellspanner sind nicht vorgesehen. Gespannt wird mit den Spannmitteln des Tisches.
+- Der Klemmbereich der D16-Bolzen muss zu Tischplatte plus Fußplatte (Vorgabe 12 mm) passen.
+- Mit 0,5 mm Spiel lassen sich kurze Maße mit engerer Toleranz nicht sicher prüfen.
 
 ## Tests
 
-    .venv/bin/python -m unittest discover tests
+    .venv\Scripts\python -m unittest discover tests
 
 Konstruktionsdaten (STEP, PDF, SolidWorks) sind über `.gitignore` ausgeschlossen.

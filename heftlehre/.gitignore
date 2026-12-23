@@ -7,6 +7,7 @@
 *.[pP][dD][fF]
 *.3mf
 *.stl
-!beispiel/beispiel-erfunden.step
+!beispiel/erfunden-*.step
+*.zip
 .venv/
 __pycache__/

@@ -1,6 +1,6 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; height: 100vh; display: grid; grid-template-columns: 340px 1fr; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: #17262b; background: #dfe4e6; }
+body { margin: 0; height: 100vh; display: grid; grid-template-columns: 360px 1fr; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: #17262b; background: #dfe4e6; }
 aside { overflow-y: auto; padding: 18px; background: #fff; border-right: 1px solid #c5ced1; }
 h1 { font-size: 21px; margin: 0; } h2 { font-size: 14px; margin: 0 0 8px; }
 header p, #masse { margin: 2px 0 14px; color: #52656b; }
@@ -20,10 +20,22 @@ button:hover { background: #edf2f3; }
 .liste button { width: 100%; text-align: left; border-color: transparent; padding: 6px 8px; overflow-wrap: anywhere; }
 .liste button[aria-pressed=true] { background: #fdf0d9; border-color: #e09a2b; }
 .liste small { display: block; color: #52656b; } .liste small.warnung { color: #8a4b00; }
-#hinweise { margin: 0; padding: 0; list-style: none; }
-#hinweise li { background: #fdf0d9; padding: 8px 10px; border-radius: 5px; margin-bottom: 8px; }
+.hinweise { margin: 0; padding: 0; list-style: none; }
+.hinweise li { background: #fdf0d9; padding: 8px 10px; border-radius: 5px; margin-bottom: 8px; }
 #status.fehler { color: #a3211b; font-weight: 600; }
 main { position: relative; min-width: 0; overflow: hidden; }
 canvas { display: block; }
 nav { position: absolute; top: 12px; left: 12px; display: flex; gap: 6px; }
 #loch { position: absolute; bottom: 14px; left: 14px; background: #17262b; color: #fff; padding: 6px 12px; border-radius: 5px; }
+.haupt { width: 100%; background: #17616b; border-color: #17616b; color: #fff; font-weight: 600; padding: 9px; margin: 6px 0; }
+.haupt:hover { background: #0f4a52; } button:disabled { opacity: .5; cursor: default; }
+section details { border: 0; padding: 0 0 6px; }
+#planStatus:empty, #planStatus { margin: 4px 0; color: #52656b; } #planStatus.fehler { color: #a3211b; }
+.einstellen { display: flex; gap: 10px; align-items: center; padding: 0 8px 8px; font-size: 12px; color: #52656b; }
+.einstellen input[type=number] { width: 68px; font: inherit; padding: 3px 5px; border: 1px solid #9fadb2; border-radius: 4px; }
+.liste .einstellen button { width: auto; border-color: #9fadb2; padding: 3px 8px; margin-left: auto; }
+.liste small.fehler { color: #a3211b; font-weight: 600; }
+.liste .lose { display: block; padding: 0 8px 6px; font-size: 12px; color: #52656b; }
+#fehlende button { margin-top: 6px; }
+#anzeige { position: absolute; top: 12px; right: 12px; display: flex; gap: 16px; align-items: center; background: #fffffff0; padding: 7px 12px; border-radius: 5px; }
+#anzeige label { display: flex; align-items: center; gap: 6px; }

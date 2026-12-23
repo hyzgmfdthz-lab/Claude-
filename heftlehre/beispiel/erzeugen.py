@@ -1,5 +1,4 @@
-"""Erzeugt eine frei erfundene Rohrbaugruppe zum Testen (keine echten Bauteildaten)."""
-import sys
+"""Erzeugt frei erfundene Rohrbaugruppen zum Testen (keine echten Bauteildaten)."""
 from pathlib import Path
 
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
@@ -78,7 +77,7 @@ def mutter(p, d, r):
     return cut(zyl(p, d, r + 7, 22), zyl(p, d, r + 3.2, 22))
 
 
-def teile():
+def beispiel():
     return [
         ("Rohr 16x2,5 lang", rohr([(25, 0, 0), (1000, 0, 0), (1150, 60, 0), (1500, 60, 0)], 16, 2.5, 48)),
         ("T-Stueck 16/10/16", t_stueck((0, 0, 0))),
@@ -93,6 +92,68 @@ def teile():
     ]
 
 
+def t_allgemein(m, d, r1, r2, w1, w2):
+    """T-Stück am Punkt m, Durchgang entlang X, Abgang in Richtung d."""
+    m, d = np.array(m, float), np.array(d, float)
+    a, l = m - (25, 0, 0), 25 + r1
+    k = fuse(zyl(a, (1, 0, 0), r1, 50), zyl(m, d, r2, l))
+    return cut(cut(k, zyl(a, (1, 0, 0), r1 - w1, 50)), zyl(m, d, r2 - w2, l))
+
+
+def raeumlich():
+    """Große Tiefe, schräge und senkrechte Rohrstücke, freies Rohrende."""
+    return [
+        ("Hauptrohr", rohr([(25, 0, 0), (700, 0, 0), (1100, 250, 150), (1500, 250, 150)], 16, 2.5, 48)),
+        ("T-Stueck", t_allgemein((0, 0, 0), (0, 0, 1), 8, 5, 2.5, 2)),
+        ("Abgang hoch", rohr([(0, 0, 33), (0, 0, 200), (0, 300, 200), (250, 300, 200)], 10, 2, 30)),
+        ("Zulauf", rohr([(-25, 0, 0), (-300, 0, 0), (-300, -250, 0)], 16, 2.5, 48)),
+    ]
+
+
+def ventil():
+    """Rohr mit Ventil: Formteile direkt aneinander, Handrad seitlich."""
+    koerper = fuse(BRepPrimAPI_MakeBox(gp_Pnt(400, -20, -20), gp_Pnt(460, 20, 20)).Shape(), zyl((430, 20, 0), (0, 1, 0), 18, 50))
+    return [
+        ("Rohr A", rohr([(0, 0, 0), (400, 0, 0)], 10, 2, 30)),
+        ("Ventil", cut(koerper, zyl((400, 0, 0), (1, 0, 0), 3, 60))),
+        ("Reduzierung", cut(zyl((460, 0, 0), (1, 0, 0), 5, 40), zyl((460, 0, 0), (1, 0, 0), 3, 40))),
+        ("Rohr B", rohr([(500, 0, 0), (720, 0, 0), (720, 200, 0)], 10, 2, 30)),
+    ]
+
+
+def gross_25():
+    return [
+        ("Rohr 25 links", rohr([(-33, 0, 0), (-900, 0, 0), (-900, 600, 0)], 25, 3, 75)),
+        ("T-Stueck 25", t_allgemein((-8, 0, 0), (0, 1, 0), 12.5, 12.5, 3, 3)),
+        ("Rohr 25 rechts", rohr([(17, 0, 0), (900, 0, 0)], 25, 3, 75)),
+        ("Rohr 25 quer", rohr([(-8, 37.5, 0), (-8, 500, 0), (400, 500, 0)], 25, 3, 75)),
+    ]
+
+
+def klein_8():
+    return [
+        ("Rohr 8 links", rohr([(-25, 0, 0), (-180, 0, 0), (-180, 120, 0)], 8, 1.5, 24)),
+        ("T-Stueck 8", t_allgemein((0, 0, 0), (0, 1, 0), 4, 4, 1.5, 1.5)),
+        ("Rohr 8 rechts", rohr([(25, 0, 0), (200, 0, 0)], 8, 1.5, 24)),
+        ("Rohr 8 quer", rohr([(0, 29, 0), (0, 200, 0)], 8, 1.5, 24)),
+    ]
+
+
+def doppelschlange():
+    """Knapp 2 m lang, zwei Ebenen, die sich in der Draufsicht kreuzen."""
+    def schlange(x):
+        return [
+            (f"T 10 bei {x}", t_allgemein((x, 0, 47), (0, 0, -1), 5, 5, 2, 2)),
+            (f"Schlange rechts {x}", rohr([(x + 25, 0, 47), (x + 110, 0, 47), (x + 110, 130, 47), (x - 60, 130, 47), (x - 60, 260, 47), (x + 60, 260, 47)], 10, 2, 30)),
+            (f"Schlange links {x}", rohr([(x - 25, 0, 47), (x - 110, 0, 47), (x - 110, -130, 47), (x + 60, -130, 47), (x + 60, -260, 47)], 10, 2, 30)),
+        ]
+    return schlange(0) + schlange(1500) + [
+        ("Verbindung", rohr([(0, 0, 17), (0, 0, -30), (1500, 0, -30), (1500, 0, 17)], 10, 2, 30))]
+
+
+BAUGRUPPEN = {f.__name__: f for f in (beispiel, raeumlich, ventil, gross_25, klein_8, doppelschlange)}
+
+
 def schreibe(pfad, liste):
     dokument = TDocStd_Document(TCollection_ExtendedString("XmlXCAF"))
     werkzeug = XCAFDoc_DocumentTool.ShapeTool_s(dokument.Main())
@@ -104,4 +165,5 @@ def schreibe(pfad, liste):
 
 
 if __name__ == "__main__":
-    schreibe(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("beispiel-erfunden.step"), teile())
+    for name, bau in BAUGRUPPEN.items():
+        schreibe(Path(__file__).with_name(f"erfunden-{name}.step"), bau())

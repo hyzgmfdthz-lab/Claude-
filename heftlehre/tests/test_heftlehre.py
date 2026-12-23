@@ -1,14 +1,20 @@
 import http.client
+import io
 import json
 import math
 import sys
 import tempfile
 import threading
 import unittest
+import xml.etree.ElementTree as ET
+import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.gp import gp_Trsf
 
 WURZEL = Path(__file__).parents[1]
 sys.path[:0] = [str(WURZEL), str(WURZEL / "beispiel")]
@@ -16,9 +22,11 @@ sys.path[:0] = [str(WURZEL), str(WURZEL / "beispiel")]
 import erzeugen  # noqa: E402
 from heftlehre import server  # noqa: E402
 from heftlehre.erkennung import Abschnitt, analysiere, drehen, verketten  # noqa: E402
+from heftlehre.schrift import saeubern, umrisse  # noqa: E402
 from heftlehre.step_import import lade_step  # noqa: E402
+from heftlehre.vorrichtung import EingabeFehler, volumen  # noqa: E402
 
-BEISPIEL = WURZEL / "beispiel" / "beispiel-erfunden.step"
+BEISPIEL = WURZEL / "beispiel" / "erfunden-beispiel.step"
 
 
 def rundreise(liste):
@@ -90,6 +98,82 @@ class Erkennung(unittest.TestCase):
         # Das lange gerade Rohr (Modell-X) liegt parallel zur Tischlänge, nichts ist gekippt
         self.assertAlmostEqual(abs(lage[0][0]), 1, 3)
         self.assertAlmostEqual(abs(lage[2][2]), 1, 3)
+
+
+def plane(name, hoehe=60, **mehr):
+    """Baugruppe laden, wie die Oberfläche auf den Tisch legen und planen."""
+    d = server.auswerten(WURZEL / "beispiel" / f"erfunden-{name}.step")
+    lage = np.array(d["lage"])
+    p = np.concatenate([n[0] for n in server.MODELL["netze"]]) @ lage.T
+    matrix = np.c_[lage, np.array([1000, 600, hoehe]) - p.min(0)]
+    lose = [t["nr"] for t in d["teile"] if t["lose"]]
+    anfrage = {"id": d["id"], "matrix": matrix.tolist(), "artikel": "Test-0001", "revision": "R01", "lose": lose, **mehr}
+    return anfrage, server.planen(anfrage), server.MODELL["planer"]
+
+
+class Vorrichtung(unittest.TestCase):
+    def pruefe(self, name):
+        anfrage, antwort, planer = plane(name)
+        self.assertEqual([b["fehler"] for b in antwort["bloecke"]], [""] * len(antwort["bloecke"]))
+        # Jedes Rohr liegt auf, außer es ist als Hinweis gemeldet
+        gehalten = {b.teil for b in planer.bloecke if b.art == "auflage"}
+        for t in planer.fest:
+            if t.art == "rohr" and t.nr not in gehalten:
+                self.assertTrue(any(h.startswith(f"Rohr {t.nr} ") for h in antwort["hinweise"]), t.name)
+        # Kein Tischloch doppelt belegt
+        alle = [l for b in planer.bloecke for l in b.loecher]
+        self.assertEqual(len(alle), len(set(alle)))
+        # Mit den CAD-Körpern nachmessen: Abstand Rohr zu Block ist genau das Spiel
+        m = gp_Trsf()
+        m.SetValues(*(float(w) for z in range(3) for w in (*planer.R[z], planer.t[z])))
+        for b in planer.bloecke:
+            form = BRepBuilderAPI_Transform(planer.teile[b.teil - 1].form, m, True).Shape()
+            self.assertAlmostEqual(BRepExtrema_DistShapeShape(b.form, form).Value(), 0.5, 2, f"{name} B{b.nr}")
+        # Druckdateien lesen: Volumen des Netzes stimmt mit dem CAD-Körper überein
+        _, daten = server.exportieren(anfrage)
+        paket = zipfile.ZipFile(io.BytesIO(daten))
+        self.assertIn("Aufstellplan.html", paket.namelist())
+        n = "{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}"
+        for b in planer.bloecke:
+            with zipfile.ZipFile(io.BytesIO(paket.read(f"Druck/TEST-0001_R01_B{b.nr:02d}.3mf"))) as z:
+                baum = ET.fromstring(z.read("3D/3dmodel.model"))
+            e = np.array([[float(v.get(k)) for k in "xyz"] for v in baum.iter(n + "vertex")])
+            d = np.array([[int(v.get(k)) for k in ("v1", "v2", "v3")] for v in baum.iter(n + "triangle")])
+            v = np.einsum("ij,ij->i", e[d[:, 0]], np.cross(e[d[:, 1]], e[d[:, 2]])).sum() / 6
+            self.assertAlmostEqual(v / volumen(b.form), 1, 2)
+            self.assertAlmostEqual(e[:, 2].min(), 0, 3)
+
+    def test_steil_tief_und_naht(self):
+        anfrage, _, planer = plane("raeumlich", auflagen=[{"teil": 3, "s": 60}, {"teil": 1, "s": 20}, {"teil": 1, "s": 5000}])
+        self.assertEqual(sorted(b.fehler[:12] for b in planer.bloecke), sorted(["Rohr ist hie", "Block ragt i", "Position lie"]))
+        with self.assertRaises(EingabeFehler):
+            server.exportieren(anfrage)
+        self.assertIn("zu tief", plane("klein_8", 5, auflagen=[{"teil": 1, "s": 80}])[1]["bloecke"][0]["fehler"])
+
+    def test_gegenprobe_findet_kollision(self):
+        """Die Prüfung mit CAD-Körpern schlägt an, auch wenn die Planung etwas übersieht."""
+        _, _, planer = plane("ventil", auflagen=[{"teil": 1, "s": 200}])
+        b = planer.bloecke[0]
+        planer.t = planer.t + [0, 3, 0]
+        planer._pruefe([b])
+        self.assertIn("Berührt", b.fehler)
+
+    def test_ungueltige_eingaben(self):
+        for falsch in ({"einstellung": {"spiel": -1}}, {"einstellung": {"spiel": "x"}}, {"matrix": [[1, 0, 0, 0]] * 3}, {"id": "alt"}):
+            with self.assertRaises(EingabeFehler):
+                plane("klein_8", **falsch)
+
+    def test_schrift(self):
+        self.assertEqual(saeubern("zb-12 <ä>"), "ZB-12 AE")
+        # Fläche der Umrisse abzüglich der Löcher entspricht den gesetzten Punkten
+        flaeche = lambda p: abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(p, p[1:] + p[:1]))) / 2
+        for z, punkte in (("B", 20), ("1", 10), ("-", 5), ("8", 17), ("H", 17)):
+            self.assertAlmostEqual(sum(flaeche(u) - sum(map(flaeche, l)) for u, l in umrisse(z, 0)), punkte, 6, z)
+        self.assertEqual(len(umrisse("B")[0][1]), 2)
+
+
+for _name in erzeugen.BAUGRUPPEN:
+    setattr(Vorrichtung, f"test_baugruppe_{_name}", lambda self, n=_name: self.pruefe(n))
 
 
 class Server(unittest.TestCase):
