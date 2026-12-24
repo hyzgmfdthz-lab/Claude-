@@ -27,7 +27,7 @@ from heftlehre.ausgabe import aufstellplan  # noqa: E402
 from heftlehre.negativ import _kreis  # noqa: E402
 from heftlehre.schrift import saeubern, umrisse  # noqa: E402
 from heftlehre.step_import import lade_step  # noqa: E402
-from heftlehre.vorrichtung import EingabeFehler, _prisma, volumen  # noqa: E402
+from heftlehre.vorrichtung import EingabeFehler, _prisma, _zylinder, distanzplatte, konsole_ende, volumen  # noqa: E402
 
 BEISPIEL = WURZEL / "beispiel" / "erfunden-beispiel.step"
 
@@ -143,6 +143,7 @@ class Vorrichtung(unittest.TestCase):
                 self.assertTrue(0.495 < abstand(b.form, formen[b.teil]) < 0.66, f"{name} B{b.nr} {abstand(b.form, formen[b.teil])}")
             else:
                 self.assertAlmostEqual(abstand(b.form, formen[b.teil]), 0.5, 2, f"{name} B{b.nr}")
+        # 3 mm: die eigene Wand neben dem Arm reicht 2,5 mm über das Rohr
         # Arm und Griff jedes Spanners sind frei von Rohren, Formteilen und Blöcken
         e = planer.e
         for b in planer.bloecke:
@@ -151,8 +152,8 @@ class Vorrichtung(unittest.TestCase):
                 self.assertAlmostEqual(abs((fuss - kontakt) @ r), e.sp_weite + e.sp_laengs / 2, 3)
                 self.assertAlmostEqual(kontakt[2] - fuss[2], e.sp_hoehe, 3)
                 q = np.array([-r[1], r[0], 0]) * 7
-                a, c = kontakt * [1, 1, 0] + [0, 0, kontakt[2] + 2] - r * 5, fuss * [1, 1, 0] + [0, 0, kontakt[2] + 2] + r * e.sp_griff
-                raum = _prisma([a - q, c - q, c + q, a + q], np.array([0, 0, 30.0]))
+                a, c = kontakt * [1, 1, 0] + [0, 0, kontakt[2] + 3] - r * 18, fuss * [1, 1, 0] + [0, 0, kontakt[2] + 3] + r * (konsole_ende(e) - e.sp_weite - e.sp_laengs / 2 + e.sp_griff)
+                raum = _prisma([a - q, c - q, c + q, a + q], np.array([0, 0, e.sp_luft - 3]))
                 for f in [*formen.values(), *(x.form for x in planer.bloecke)]:
                     self.assertLess(volumen(BRepAlgoAPI_Common(raum, f).Shape()), 0.1, f"{name} Spanner an B{b.nr}")
         # Druckdateien lesen: Volumen des Netzes stimmt mit dem CAD-Körper überein
@@ -183,6 +184,38 @@ class Vorrichtung(unittest.TestCase):
         for x, y in zip(vorher["bloecke"], nachher["bloecke"]):
             if x["nr"] != neu["nr"]:
                 self.assertEqual(set(x["loecher"]), set(y["loecher"]))
+
+    def test_senkrechter_fuss_passt_in_den_halter(self):
+        """Nachgebauter AMF-6802-Fuß: steht frei auf dem Absatz, liegt an der Wand an, Schrauben gehen durch."""
+        planer = plane("klein_8")[2]
+        e, hoch = planer.e, np.array([0, 0, 1.0])
+        geprueft = 0
+        for b in planer.bloecke:
+            for k in b.spanner:
+                r, fuss = np.array([*k["richtung"], 0]), np.array(k["fuss"])
+                l = b.laengs * b.wandseite
+                block = lambda x0, x1, y0, y1, z0, z1: _prisma([fuss + r * x + l * y + hoch * z0 for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))], hoch * (z1 - z0))
+                for y in (2.55, -4.45):
+                    blech = block(-16, 16, y, y + 1.9, 0.05, 38)
+                    self.assertLess(volumen(BRepAlgoAPI_Common(blech, b.form).Shape()), 0.1, f"B{b.nr}")
+                arm = block(-62, 0, -9, 9, 38, 50)
+                hebel = block(-16, -4, -10.5, 10.5, 22.5, 140)
+                for teil in (arm, hebel):
+                    self.assertLess(volumen(BRepAlgoAPI_Common(teil, b.form).Shape()), 0.1, f"B{b.nr}")
+                for x in (-10, 10):
+                    schraube = _zylinder(fuss + r * x + hoch * 7.75 - l * 12, l, 2.5, 50)
+                    self.assertLess(volumen(BRepAlgoAPI_Common(schraube, b.form).Shape()), 0.1, f"B{b.nr}")
+                    rundum = _zylinder(fuss + r * x + hoch * 7.75 + l * 6, l, 4.5, 15)
+                    self.assertGreater(volumen(BRepAlgoAPI_Common(rundum, b.form).Shape()), 0.99 * 15 * math.pi * (4.5 ** 2 - 2.75 ** 2))
+                geprueft += 1
+        self.assertGreaterEqual(geprueft, 3)
+        self.assertAlmostEqual(volumen(distanzplatte(e)), 4.8 * (30 * 15.5 - 2 * math.pi * 2.75 ** 2), 1)
+
+    def test_waagerechter_fuss(self):
+        masse = dict(sp_seitlich=0, sp_loch=4.2, sp_hoehe=0.75, sp_griff=89, sp_luft=140)
+        antwort = plane("klein_8", einstellung=masse)[1]
+        self.assertEqual({b["fehler"] for b in antwort["bloecke"]}, {""})
+        self.assertTrue(any(b["spanner"] for b in antwort["bloecke"]))
 
     def test_spanner_schalten(self):
         anfrage, vorher, _ = plane("klein_8")

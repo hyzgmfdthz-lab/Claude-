@@ -50,13 +50,18 @@ class Einstellung:
     tisch_l: float = field(default=6000, metadata={"von": 200, "bis": 20000})
     tisch_b: float = field(default=2000, metadata={"von": 200, "bis": 20000})
     form_abstand: float = field(default=10, metadata={"von": 3, "bis": 50})    # Formnest bis Naht
-    # Schnellspanner: Lochbild, Lage des Druckstücks zum Fuß, Platz für den Griff
-    sp_laengs: float = field(default=14, metadata={"von": 0, "bis": 100})
-    sp_quer: float = field(default=19, metadata={"von": 0, "bis": 100})
-    sp_loch: float = field(default=4.2, metadata={"von": 1, "bis": 12})
-    sp_weite: float = field(default=42, metadata={"von": 15, "bis": 200})
-    sp_hoehe: float = field(default=19, metadata={"von": 0, "bis": 120})
-    sp_griff: float = field(default=60, metadata={"von": 0, "bis": 300})
+    # Schnellspanner, Vorgabe AMF 6802 Größe 2 (Maße aus dem AMF-Katalog, teils Mitte des Verstellwegs)
+    sp_seitlich: float = field(default=1, metadata={"von": 0, "bis": 1})      # 1: senkrechter Fuß an Wand, 0: von oben
+    sp_laengs: float = field(default=20, metadata={"von": 0, "bis": 100})     # C
+    sp_quer: float = field(default=27, metadata={"von": 0, "bis": 100})       # nur waagerechter Fuß
+    sp_loch: float = field(default=5.5, metadata={"von": 1, "bis": 14})
+    sp_weite: float = field(default=34, metadata={"von": 15, "bis": 200})     # Druckstück bis vorderes Loch, 17..42
+    sp_hoehe: float = field(default=15.5, metadata={"von": 0, "bis": 120})    # HW, 11,5..19,5
+    sp_griff: float = field(default=80, metadata={"von": 0, "bis": 300})      # L2, geöffneter Hebel
+    sp_luft: float = field(default=130, metadata={"von": 20, "bis": 400})     # H1 - HW, Hebel über dem Rohr
+    sp_spalt: float = field(default=5, metadata={"von": 1, "bis": 20})        # O, Spalt zwischen den Fußblechen
+    sp_lochhoehe: float = field(default=7.75, metadata={"von": 3, "bis": 40})
+    sp_wand: float = field(default=18, metadata={"von": 6, "bis": 80})        # Wandhöhe, unter dem Hebel
     druck_xy: float = field(default=300, metadata={"von": 100, "bis": 1000})
     druck_z: float = field(default=320, metadata={"von": 100, "bis": 1000})
 
@@ -89,6 +94,7 @@ class Block:
     loecher: list = None           # [(Spalte, Reihe), ...]
     wunsch: set = None             # Löcher, die möglichst beibehalten werden
     seite: int = 0                 # Schnellspanner: 0 keiner, +1/-1 Seite quer zum Rohr
+    wandseite: int = 1          # Wand des Spannerhalters links oder rechts vom Spanner
     kontakt: float = 0.0           # Höhe, auf der das Druckstück aufsetzt
     profil: np.ndarray = None      # Formteil: Nest-Querschnitt (quer, Höhe)
     zug: list = None               # Rippe im Negativ: Folge von Abschnitten
@@ -124,19 +130,43 @@ class Block:
 
     def konsole(self, e, rand=0.0):
         """Grundriss der Spannerkonsole, 2 mm in die Säule hinein."""
-        w = sorted((self.seite * (self.breite / 2 - 2), self.seite * (e.sp_weite + e.sp_laengs + 9)))
-        return self.rechteck(*w, e.sp_quer / 2 + 8, rand)
+        return self.podest(self.breite / 2 - 2, e, rand)
+
+    def podest(self, von, e, rand=0.0):
+        """Beim senkrechten Fuß nur auf der Wandseite breit, sonst fehlen Tischlöcher."""
+        w = sorted((self.seite * von, self.seite * konsole_ende(e)))
+        links = 11 if e.sp_seitlich else konsole_halb(e)
+        mitte = self.laengs[:2] * self.wandseite * (konsole_halb(e) - links) / 2
+        return self.rechteck(*w, (konsole_halb(e) + links) / 2, rand) + mitte
+
+    def wand(self, e):
+        """Wand neben dem senkrechten Spannerfuß: der Spanner wird seitlich angeschraubt."""
+        w = sorted((self.seite * (e.sp_weite - 10), self.seite * konsole_ende(e)))
+        innen = e.sp_spalt / 2 + BLECH
+        return self.rechteck(*w, WANDDICKE / 2) + self.laengs[:2] * self.wandseite * (innen + WANDDICKE / 2)
 
     def luftraum(self, e):
-        """Grundriss von Spannarm, Spanner und Griff."""
-        w = sorted((-self.seite * 10, self.seite * (e.sp_weite + e.sp_laengs + 9 + e.sp_griff)))
-        return self.rechteck(*w, e.sp_quer / 2 + 6)
+        """Grundriss von Spannarm, Spanner und Hebel, auch beim Öffnen."""
+        w = sorted((-self.seite * 20, self.seite * (konsole_ende(e) + e.sp_griff)))
+        return self.rechteck(*w, 14 if e.sp_seitlich else e.sp_quer / 2 + 6)
 
     def konsole_oben(self, e):
         return self.kontakt - e.sp_hoehe
 
     def grundrisse(self, e, rand=0.0):
         return [self.saeule(rand)] + ([self.konsole(e, rand)] if self.seite else [])
+
+
+BLECH = 2.0             # angenommene Dicke eines Fußblechs, verschiebt den Spanner nur längs zum Rohr
+WANDDICKE = 20.0
+
+
+def konsole_ende(e):
+    return e.sp_weite + e.sp_laengs + 12
+
+
+def konsole_halb(e):
+    return e.sp_spalt / 2 + BLECH + WANDDICKE if e.sp_seitlich else e.sp_quer / 2 + 8
 
 
 # ---------- ebene Geometrie ----------
@@ -273,34 +303,36 @@ class Planer:
     def _spanner_frei(self, b):
         """Konsole steht frei, und über ihr ist Platz für Arm, Spanner und Griff."""
         e, oben = self.e, b.konsole_oben(self.e)
-        if oben < e.fuss + 6 or b.breite / 2 > e.sp_weite - 4:
+        if oben < e.fuss + 6 or b.breite / 2 > e.sp_weite - 8:
             return False
         konsole, luft = b.konsole(e), b.luftraum(e)
         unten, hoch = self.pp[:, 2] - self.pr, self.pp[:, 2] + self.pr
-        aussen = b.rechteck(*sorted((b.seite * (b.breite / 2 + 1), b.seite * (e.sp_weite + e.sp_laengs + 9))), e.sp_quer / 2 + 8)
-        if (self._im_grundriss(aussen, 2) & (unten < b.kontakt + 60)).any():
+        aussen = b.podest(b.breite / 2 + 1, e)
+        if (self._im_grundriss(aussen, 2) & (unten < b.kontakt + e.sp_luft)).any():
             return False
-        if (self._im_grundriss(luft, 0) & (hoch > b.kontakt + 2) & (unten < b.kontakt + 60)).any():
+        if (self._im_grundriss(luft, 0) & (hoch > b.kontakt + 2) & (unten < b.kontakt + e.sp_luft)).any():
             return False
         for nr, (lo, hi) in self.boxen.items():
             k = self._kasten(lo, hi)
-            if (nr != b.teil and lo[2] < b.kontakt + 60 and ueberlappt(aussen, k, 2)) or \
+            if (nr != b.teil and lo[2] < b.kontakt + e.sp_luft and ueberlappt(aussen, k, 2)) or \
                     (nr != b.teil and hi[2] > b.kontakt + 2 and ueberlappt(luft, k, 0)):
                 return False
         for a in self.bloecke:
             if a.fehler or a.d is None:
                 continue
-            if a.oben > oben and ueberlappt(luft, a.saeule()):
+            if (a.oben > b.kontakt + 2 and ueberlappt(luft, a.saeule())) or (a.oben > oben and ueberlappt(konsole, a.saeule(), 2)):
                 return False
-            if a.seite and (ueberlappt(luft, a.konsole(e)) or ueberlappt(a.luftraum(e), konsole)
-                            or ueberlappt(luft, a.luftraum(e))):
+            if a.seite and (ueberlappt(konsole, a.konsole(e), 2) or ueberlappt(luft, a.luftraum(e))
+                            or (a.kontakt > b.kontakt + 2 and ueberlappt(luft, a.konsole(e)))
+                            or (b.kontakt > a.kontakt + 2 and ueberlappt(a.luftraum(e), konsole))):
                 return False
         return True
 
     def _griffe_frei(self, b):
         """Der neue Block steht keinem schon gesetzten Spanner im Weg."""
-        return not any(a.seite and not a.fehler and b.oben > a.konsole_oben(self.e) and ueberlappt(a.luftraum(self.e), b.saeule())
-                       for a in self.bloecke)
+        return not any(a.seite and not a.fehler and (
+            (b.oben > a.kontakt + 2 and ueberlappt(a.luftraum(self.e), b.saeule()))
+            or (b.oben > a.konsole_oben(self.e) and ueberlappt(a.konsole(self.e), b.saeule(), 2))) for a in self.bloecke)
 
     def _stelle(self, b, spanner, seite=0):
         """Block verankern. Mit Spanner werden beide Seiten versucht."""
@@ -309,8 +341,9 @@ class Planer:
             return
         erste = seite or (-1 if b.quer[:2] @ self.kante < -0.3 else 1)
         for b.seite in ((erste,) if self.nur_seite else (erste, -erste)) if spanner else (0,):
-            if (not b.seite or self._spanner_frei(b)) and (self.ohne_fuss or self._befestige(b)):
-                return
+            for b.wandseite in (1, -1) if b.seite and self.e.sp_seitlich else (1,):
+                if (not b.seite or self._spanner_frei(b)) and (self.ohne_fuss or self._befestige(b)):
+                    return
         # Die gewünschte Seite bleibt stehen, damit die Oberfläche die Wahl weiter anzeigt
         b.seite = erste if spanner else 0
         b.fehler = "Kein Platz für Schnellspanner oder Tischlöcher." if spanner else "Keine zwei freien Tischlöcher in der Nähe."
@@ -767,6 +800,8 @@ def _saeulen(b, e):
     form = [_prisma([(x, y, 0) for x, y in b.saeule()], HOCH * b.oben)]
     if b.seite:
         form.append(_prisma([(x, y, 0) for x, y in b.konsole(e)], HOCH * b.konsole_oben(e)))
+        if e.sp_seitlich:
+            form.append(_prisma([(x, y, 0) for x, y in b.wand(e)], HOCH * (b.konsole_oben(e) + e.sp_wand)))
     return form
 
 
@@ -787,12 +822,25 @@ def _aussparungen(b, e):
         ab += _mulde(b)
     if b.seite:
         oben = b.konsole_oben(e)
+        if e.sp_seitlich:         # zwei waagerechte Durchgangslöcher durch die Wand
+            for i in (0, 1) if e.sp_laengs else (0,):
+                p = b.saeule_mitte * [1, 1, 0] + b.quer * b.seite * (e.sp_weite + i * e.sp_laengs) + HOCH * (oben + e.sp_lochhoehe)
+                ab.append(_zylinder(p, b.laengs * b.wandseite, e.sp_loch / 2, konsole_halb(e) + 5))
+            return ab
         for i in (0, 1) if e.sp_laengs else (0,):
             for j in (-0.5, 0.5) if e.sp_quer else (0,):
                 p = b.saeule_mitte + b.quer * b.seite * (e.sp_weite + i * e.sp_laengs) + b.laengs * j * e.sp_quer
                 tief = min(18, oben - 3)
                 ab.append(_zylinder((p[0], p[1], oben - tief), HOCH, e.sp_loch / 2, tief + 1))
     return ab
+
+
+def distanzplatte(e):
+    """Füllt den Spalt zwischen den beiden Fußblechen, damit die Schrauben sie nicht verbiegen."""
+    lang, hoch, dick = e.sp_laengs + 10, min(e.sp_wand, 2 * e.sp_lochhoehe), e.sp_spalt - 0.2
+    ecken = [(-5, 0, 0), (lang - 5, 0, 0), (lang - 5, hoch, 0), (-5, hoch, 0)]
+    loecher = [_zylinder((x, e.sp_lochhoehe, -1), HOCH, e.sp_loch / 2, dick + 2) for x in sorted({0, e.sp_laengs})]
+    return _schneide(_prisma(ecken, HOCH * dick), loecher)
 
 
 def _mulde(b):

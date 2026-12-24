@@ -5,7 +5,14 @@ const $ = (id) => document.getElementById(id);
 const FARBE = { rohr: 0x4d8fb3, formteil: 0x8b9499, wahl: 0xf0a030, auflage: 0x6fa287, formteil_block: 0x4f8f9a, anschlag: 0xb58a4a, segment: 0x6fa287, fehler: 0xc23b31, stumpf: 0xd0342c, einsteck: 0xd0342c, pruefen: 0x7a3fb0 };
 const ART = { auflage: 'Auflage', anschlag: 'Anschlag', formteil: 'Formnest' };
 const MASSE = ['spiel', 'spiel_anschlag', 'freiraum', 'form_abstand', 'stuetzweite', 'blocklaenge', 'fuss', 'bolzenloch', 'bolzenkopf',
-  'sp_laengs', 'sp_quer', 'sp_loch', 'sp_weite', 'sp_hoehe', 'sp_griff'];
+  'sp_laengs', 'sp_quer', 'sp_loch', 'sp_weite', 'sp_hoehe', 'sp_griff', 'sp_luft', 'sp_spalt', 'sp_lochhoehe', 'sp_wand'];
+// Aus dem AMF-Katalog; bei verstellbaren Maßen die Mitte des Bereichs
+const SPANNER = {
+  '6802-2': { sp_seitlich: 1, sp_laengs: 20, sp_loch: 5.5, sp_weite: 34, sp_hoehe: 15.5, sp_griff: 80, sp_luft: 130, sp_spalt: 5, sp_lochhoehe: 7.75, sp_wand: 18,
+    text: 'Wird mit 2 Schrauben M5 × 40 seitlich an eine gedruckte Wand geschraubt. Dazwischen kommt je Spanner eine kleine Distanzplatte, sie liegt bei den Druckdateien.' },
+  '6800-2': { sp_seitlich: 0, sp_laengs: 20, sp_quer: 27, sp_loch: 4.2, sp_weite: 34, sp_hoehe: 0.75, sp_griff: 89, sp_luft: 140,
+    text: 'Wird mit 4 Schrauben M5 von oben in den Druck geschraubt.' },
+};
 const STOSS = { stumpf: 'Rohrende stumpf', einsteck: 'Rohr eingesteckt', pruefen: 'Formteile, bitte prüfen: Naht oder nur Kontakt?' };
 const zahl = (x, n = 1) => x.toLocaleString('de-DE', { maximumFractionDigits: n });
 
@@ -175,6 +182,7 @@ async function plane(liste = null) {
   $('rechnet').hidden = false;
   $('planen').disabled = $('export').disabled = true;
   const einstellung = { raster: mass.r, rand: mass.rand, tisch_l: mass.L, tisch_b: mass.B };
+  einstellung.sp_seitlich = +$('sp_seitlich').value;
   for (const id of MASSE) einstellung[id] = feld(id);
   const e = gruppe.userData.lage.elements;
   try {
@@ -202,24 +210,29 @@ async function plane(liste = null) {
   beende();
 }
 
-/** Vereinfachter Schnellspanner in Spannstellung: Fuß, Arm, Druckstück, Griff */
+/** Vereinfachter Senkrechtspanner in Spannstellung: Fuß, Arm, Druckstück, Hebel */
 function zeichneSpanner({ kontakt, fuss, richtung }) {
   const stahl = new THREE.MeshStandardMaterial({ color: 0xc9ced1, roughness: 0.35, metalness: 0.5 });
-  const griff = new THREE.MeshStandardMaterial({ color: 0xe8b91c, roughness: 0.6 });
-  const g = new THREE.Group(), weit = Math.hypot(fuss[0] - kontakt[0], fuss[1] - kontakt[1]), arm = kontakt[2] + 22 - fuss[2];
-  const teil = (l, b, h, x, z, material) => {
+  const rot = new THREE.MeshStandardMaterial({ color: 0xc4322b, roughness: 0.6 }), gummi = new THREE.MeshStandardMaterial({ color: 0x24292b });
+  const g = new THREE.Group(), weit = Math.hypot(fuss[0] - kontakt[0], fuss[1] - kontakt[1]), arm = kontakt[2] + 28 - fuss[2];
+  const teil = (l, b, h, x, y, z, material) => {
     const n = new THREE.Mesh(new THREE.BoxGeometry(l, b, h), material);
-    n.position.set(x, 0, z);
+    n.position.set(x, y, z);
     g.add(n);
   };
-  teil(feld('sp_laengs') + 12, feld('sp_quer') + 10, 3, 0, 1.6, stahl);
-  teil(16, 14, arm, 0, arm / 2, stahl);
-  teil(weit + 14, 9, 6, -weit / 2, arm, stahl);
-  teil(feld('sp_griff'), 14, 10, feld('sp_griff') / 2 + 6, arm + 4, griff);
-  const stift = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 22, 16), griff);
-  stift.rotation.x = Math.PI / 2;
-  stift.position.set(-weit, 0, arm - 11);
-  g.add(stift);
+  const c = feld('sp_laengs'), spalt = feld('sp_spalt'), seitlich = $('sp_seitlich').value === '1', hebel = feld('sp_luft') + kontakt[2] - fuss[2];
+  for (const v of [-1, 1]) teil(c + 12, 2, arm + 6, 0, v * (spalt / 2 + 1), (arm + 6) / 2, stahl);
+  if (!seitlich) teil(c + 12, feld('sp_quer') + 14, 2, 0, 0, 1, stahl);
+  teil(weit + 18, 9, 12, -(weit + 18) / 2, 0, arm, stahl);
+  teil(8, 13, hebel - 60, -c / 2, 0, 24 + (hebel - 60) / 2 - 12, stahl);
+  teil(16, 18, 62, -c / 2, 0, hebel - 31, rot);
+  const hoehe = arm + fuss[2] - kontakt[2];
+  const stift = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, hoehe + 8, 16), stahl), kappe = new THREE.Mesh(new THREE.CylinderGeometry(7, 6, 10, 20), gummi);
+  for (const [n, z] of [[stift, hoehe / 2 + 4], [kappe, 5]]) {
+    n.rotation.x = Math.PI / 2;
+    n.position.set(-weit, 0, kontakt[2] - fuss[2] + z);
+    g.add(n);
+  }
   g.position.set(...fuss);
   g.rotation.z = Math.atan2(richtung[1], richtung[0]);
   spanner.add(g);
@@ -618,5 +631,15 @@ for (const id of [...MASSE, 'artikel', 'revision']) $(id).onchange = () => { if 
 for (const e of [...document.querySelectorAll('[name=bauart]'), $('spanner')]) e.onchange = () => { if (bloecke.length || laeuft) plane(); };
 $('zeigeSpanner').onchange = (e) => { spanner.visible = e.target.checked; zeichne(); };
 
+function wechsleSpanner() {
+  const typ = SPANNER[$('spTyp').value];
+  if (typ) for (const [k, w] of Object.entries(typ)) if (k !== 'text') $(k).value = w;
+  $('spText').textContent = typ?.text ?? 'Bitte alle Maße am vorhandenen Spanner nachmessen.';
+  $('spMasse').hidden = !!typ;
+  for (const l of document.querySelectorAll('[data-fuss]')) l.hidden = l.dataset.fuss !== $('sp_seitlich').value;
+}
+$('spTyp').onchange = () => { wechsleSpanner(); if (bloecke.length || laeuft) plane(); };
+$('sp_seitlich').onchange = $('spTyp').onchange;
+wechsleSpanner();
 baueTisch();
 requestAnimationFrame(() => blick('tisch'));

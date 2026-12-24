@@ -37,12 +37,15 @@ Vorrichtung nachmessen.
 
 ## Schnellspanner
 
-Neben der Aufnahme steht eine Konsole mit vier Schraublöchern (18 mm tief). Der Spannarm reicht quer
-über das Teil und drückt es senkrecht in die Form. Geplant wird je ein Spanner an den Enden jedes
-Rohrs und an jedem Formteil, sofern Konsole, Arm und Griff Platz haben. Griffe zeigen bevorzugt zur Arbeitskante. Fehlt der Platz, steht das in den
-Hinweisen. **Die voreingestellten Maße sind Richtwerte.** Vor dem Druck Lochbild, Ausladung und
-Höhe am vorhandenen Spanner messen und unter „Maße des Schnellspanners“ eintragen. Der Platz für den
-Griff ist in Spannstellung gerechnet; der Schwenkweg beim Öffnen wird nicht geprüft.
+Voreingestellt ist der Senkrechtspanner AMF 6802 Größe 2 (senkrechter Fuß). Er steht auf einem Absatz
+neben der Aufnahme und wird mit zwei Schrauben M5 × 40 seitlich an eine gedruckte Wand geschraubt. In den
+Spalt zwischen den Fußblechen kommt je Spanner eine gedruckte Distanzplatte (liegt bei den Druckdateien).
+Zur Auswahl stehen auch AMF 6800 Größe 2 (waagerechter Fuß, von oben verschraubt) und eigene Maße.
+
+Geplant wird je ein Spanner an den Enden jedes Rohrs und an jedem Formteil, sofern Halter, Arm und Hebel
+Platz haben, auch bei nach hinten geöffnetem Hebel. Hebel zeigen bevorzugt zur Arbeitskante. Fehlt der
+Platz, steht das in den Hinweisen. **Die Maße stammen aus dem AMF-Katalog, die Dicke der Fußbleche (2 mm)
+ist angenommen. Die Festigkeit der gedruckten Halter ist nicht berechnet:** erst einen Halter probedrucken.
 
 ## Wie die Blöcke entstehen
 
