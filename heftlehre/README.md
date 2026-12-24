@@ -37,15 +37,21 @@ Vorrichtung nachmessen.
 
 ## Schnellspanner
 
-Voreingestellt ist der Senkrechtspanner AMF 6802 Größe 2 (senkrechter Fuß). Er steht auf einem Absatz
-neben der Aufnahme und wird mit zwei Schrauben M5 × 40 seitlich an eine gedruckte Wand geschraubt. In den
-Spalt zwischen den Fußblechen kommt je Spanner eine gedruckte Distanzplatte (liegt bei den Druckdateien).
-Zur Auswahl stehen auch AMF 6800 Größe 2 (waagerechter Fuß, von oben verschraubt) und eigene Maße.
+Voreingestellt ist der Senkrechtspanner AMF 6802 Größe 2 auf einem **Wechselhalter**. Der Halter hat unten
+einen Schwalbenschwanz und wird längs zum Rohr bis zum Anschlag in eine Nut der Vorrichtung geschoben. Die Nut
+ist in allen Vorrichtungen gleich, ein Satz Halter mit Spannern reicht deshalb für alle. Ablauf: Baugruppe
+einlegen, Halter mit offenem Spanner einschieben, spannen. Die Druckdateien liegen im Ordner `Spannersatz`
+und werden nur einmal gebraucht: je Spanner ein Wechselhalter (liegt beim Drucken auf der Wand, ohne Stützen),
+eine Distanzplatte für den Spalt zwischen den Fußblechen, 2 Schrauben M5 × 30 mit Sicherungsmuttern.
+**Maße des Halters nicht mehr ändern, sobald Vorrichtungen gedruckt sind.** Sie stehen in `vorrichtung.py`
+bei `HALTER`; auch die Spannermaße in der Oberfläche verändern ihn.
 
-Geplant wird je ein Spanner an den Enden jedes Rohrs und an jedem Formteil, sofern Halter, Arm und Hebel
-Platz haben, auch bei nach hinten geöffnetem Hebel. Hebel zeigen bevorzugt zur Arbeitskante. Fehlt der
-Platz, steht das in den Hinweisen. **Die Maße stammen aus dem AMF-Katalog, die Dicke der Fußbleche (2 mm)
-ist angenommen. Die Festigkeit der gedruckten Halter ist nicht berechnet:** erst einen Halter probedrucken.
+Wählbar sind auch ein fest angeschraubter Spanner, der AMF 6800 Größe 2 (von oben verschraubt) und eigene Maße.
+
+Geplant wird je ein Spanner an den Enden jedes Rohrs und an jedem Formteil, sofern Halter, Arm, geöffneter
+Hebel und Einschubweg Platz haben. Hebel zeigen bevorzugt zur Arbeitskante. Fehlt der Platz, steht das in den
+Hinweisen. **Die Maße stammen aus dem AMF-Katalog, die Dicke der Fußbleche (2 mm) ist angenommen. Die
+Festigkeit der gedruckten Teile ist nicht nachgewiesen:** erst einen Halter mit einem Block probedrucken.
 
 ## Wie die Blöcke entstehen
 

@@ -27,7 +27,7 @@ from heftlehre.ausgabe import aufstellplan  # noqa: E402
 from heftlehre.negativ import _kreis  # noqa: E402
 from heftlehre.schrift import saeubern, umrisse  # noqa: E402
 from heftlehre.step_import import lade_step  # noqa: E402
-from heftlehre.vorrichtung import EingabeFehler, _prisma, _zylinder, distanzplatte, konsole_ende, volumen  # noqa: E402
+from heftlehre.vorrichtung import EingabeFehler, _prisma, _zylinder, distanzplatte, volumen, wechsel, wechselhalter  # noqa: E402
 
 BEISPIEL = WURZEL / "beispiel" / "erfunden-beispiel.step"
 
@@ -114,6 +114,12 @@ def plane(name, hoehe=60, ort=(1000, 600), **mehr):
     return anfrage, server.planen(anfrage), server.MODELL["planer"]
 
 
+def server_lage(planer):
+    lage = gp_Trsf()
+    lage.SetValues(*(float(w) for z in range(3) for w in (*planer.R[z], planer.t[z])))
+    return lage
+
+
 class Vorrichtung(unittest.TestCase):
     def pruefe(self, name, bauart="bloecke"):
         anfrage, antwort, planer = plane(name, bauart=bauart)
@@ -152,7 +158,7 @@ class Vorrichtung(unittest.TestCase):
                 self.assertAlmostEqual(abs((fuss - kontakt) @ r), e.sp_weite + e.sp_laengs / 2, 3)
                 self.assertAlmostEqual(kontakt[2] - fuss[2], e.sp_hoehe, 3)
                 q = np.array([-r[1], r[0], 0]) * 7
-                a, c = kontakt * [1, 1, 0] + [0, 0, kontakt[2] + 3] - r * 18, fuss * [1, 1, 0] + [0, 0, kontakt[2] + 3] + r * (konsole_ende(e) - e.sp_weite - e.sp_laengs / 2 + e.sp_griff)
+                a, c = kontakt * [1, 1, 0] + [0, 0, kontakt[2] + 3] - r * 18, fuss * [1, 1, 0] + [0, 0, kontakt[2] + 3] + r * (e.sp_laengs / 2 + 12 + e.sp_griff)
                 raum = _prisma([a - q, c - q, c + q, a + q], np.array([0, 0, e.sp_luft - 3]))
                 for f in [*formen.values(), *(x.form for x in planer.bloecke)]:
                     self.assertLess(volumen(BRepAlgoAPI_Common(raum, f).Shape()), 0.1, f"{name} Spanner an B{b.nr}")
@@ -187,7 +193,7 @@ class Vorrichtung(unittest.TestCase):
 
     def test_senkrechter_fuss_passt_in_den_halter(self):
         """Nachgebauter AMF-6802-Fuß: steht frei auf dem Absatz, liegt an der Wand an, Schrauben gehen durch."""
-        planer = plane("klein_8")[2]
+        planer = plane("klein_8", einstellung=dict(sp_wechsel=0))[2]
         e, hoch = planer.e, np.array([0, 0, 1.0])
         geprueft = 0
         for b in planer.bloecke:
@@ -210,6 +216,33 @@ class Vorrichtung(unittest.TestCase):
                 geprueft += 1
         self.assertGreaterEqual(geprueft, 3)
         self.assertAlmostEqual(volumen(distanzplatte(e)), 4.8 * (30 * 15.5 - 2 * math.pi * 2.75 ** 2), 1)
+
+    def test_wechselhalter(self):
+        """Ein und derselbe Halter lässt sich in jede Nut schieben, stößt am Anschlag an und hält gegen Abheben."""
+        hoch, geprueft, masse = np.array([0, 0, 1.0]), 0, set()
+        for name, bauart in (("klein_8", "bloecke"), ("klein_8", "negativ"), ("ventil", "bloecke")):
+            _, antwort, planer = plane(name, bauart=bauart)
+            self.assertEqual(antwort["negativ"], bauart == "negativ")
+            e = planer.e
+            self.assertTrue(wechsel(e))
+            masse.add(round(volumen(wechselhalter(e)), 2))
+            rohre = [BRepBuilderAPI_Transform(t.form, server_lage(planer), True).Shape() for t in planer.fest]
+            for b in planer.bloecke:
+                elemente = planer.elemente if bauart == "negativ" else [b]
+                for x in (x for x in elemente if x.seite and any(np.allclose(k["kontakt"][:2], x.saeule_mitte[:2]) for k in b.spanner)):
+                    u, grund = x.quer * x.seite, x.saeule_mitte * [1, 1, 0] + hoch * x.konsole_oben(e)
+                    v = np.cross(hoch, u)              # Händigkeit wie gedruckt, nie gespiegelt
+                    schub = x.laengs * x.wandseite
+                    halter = lambda dv, dz: wechselhalter(e, lambda a, c, z: grund + u * a + v * c + hoch * z + schub * dv + hoch * dz)
+                    gemeinsam = lambda form, dv, dz: volumen(BRepAlgoAPI_Common(halter(dv, dz), form).Shape())
+                    for weg in (0, 8, 20, 34):         # leicht angehoben, damit aufliegende Flächen nicht zählen
+                        for form in (b.form, *rohre):
+                            self.assertLess(gemeinsam(form, weg, 0.02), 0.1, f"{name} B{b.nr} {weg}")
+                    self.assertGreater(gemeinsam(b.form, -1, 0.02), 50, "Anschlag")
+                    self.assertGreater(gemeinsam(b.form, 0, 1), 100, "Abheben")
+                    geprueft += 1
+        self.assertGreaterEqual(geprueft, 9)
+        self.assertEqual(len(masse), 1)
 
     def test_waagerechter_fuss(self):
         masse = dict(sp_seitlich=0, sp_loch=4.2, sp_hoehe=0.75, sp_griff=89, sp_luft=140)

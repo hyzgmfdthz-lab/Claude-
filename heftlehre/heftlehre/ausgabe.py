@@ -13,7 +13,7 @@ from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCP.TopLoc import TopLoc_Location
 
 from .lage import vernetze
-from .vorrichtung import distanzplatte, loch_name
+from .vorrichtung import distanzplatte, loch_name, wechsel, wechselhalter
 
 
 def dichtes_netz(form):
@@ -118,10 +118,14 @@ def aufstellplan(planer, titel):
         f"<tr><td><b>B{b.nr:02d}</b></td><td><b>{' + '.join(loecher(b))}</b></td><td>{ART[b.art]}</td>"
         f"<td>{'Baugruppe' if b.art == 'segment' else html.escape(namen[b.teil])}</td><td>{len(b.spanner) or '–'}</td><td>{b.oben:.0f}</td><td>{'ASA (nah an Naht)' if b.nah_an_naht else 'PETG'}</td></tr>" for b in gut)
     n = sum(len(b.spanner) for b in gut)
-    schrauben = (f"<h2>Schnellspanner anschrauben</h2><p>Je Spanner: 2 Schrauben M5 × 40 mit Scheiben und Muttern, 1 gedruckte Distanzplatte. "
-                 f"Insgesamt {2 * n} Schrauben und {n} Distanzplatten. Spanner auf den Absatz stellen, Distanzplatte zwischen die beiden Fußbleche "
-                 f"schieben, seitlich durch die Wand verschrauben. Druckstück so einstellen, dass es das Teil nur leicht hält.</p>"
-                 if n and e.sp_seitlich else "")
+    wahl = "" if not n else (
+        f"<h2>Spanner einsetzen</h2><p>Du brauchst {n} Wechselhalter mit Spanner. Sie passen in jede Vorrichtung, der Satz wird nur einmal gebaut. "
+        f"Baugruppe einlegen, Spanner öffnen, Halter längs zum Rohr bis zum Anschlag in die Nut schieben, dann spannen.</p>"
+        f"<p>Einmalig je Halter: Spanner auf die Platte stellen, Distanzplatte zwischen die beiden Fußbleche schieben, mit 2 Schrauben M5 × 30, "
+        f"Scheiben und Sicherungsmuttern seitlich verschrauben. Druckstück so einstellen, dass es das Teil nur leicht hält.</p>" if wechsel(e) else
+        f"<h2>Schnellspanner anschrauben</h2><p>Je Spanner: 2 Schrauben M5 × 40 mit Scheiben und Muttern, 1 gedruckte Distanzplatte. "
+        f"Insgesamt {2 * n} Schrauben und {n} Distanzplatten. Spanner auf den Absatz stellen, Distanzplatte zwischen die beiden Fußbleche "
+        f"schieben, seitlich durch die Wand verschrauben. Druckstück so einstellen, dass es das Teil nur leicht hält.</p>" if e.sp_seitlich else "")
     offen = "".join(f"<li>{html.escape(h)}</li>" for h in planer.hinweise)
     return f"""<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Aufstellplan {html.escape(titel)}</title><style>
 @page{{size:A4 landscape;margin:12mm}}body{{font:14px/1.4 "Segoe UI",sans-serif;color:#17262b;max-width:1200px;margin:20px auto;padding:0 16px}}
@@ -130,7 +134,7 @@ h1{{margin:0;font-size:22px}}svg{{width:100%;max-height:150mm;border:1px solid #
 .nr{{font:bold 21px sans-serif;text-anchor:middle;paint-order:stroke;stroke:#fff;stroke-width:5px}}.achse{{font:15px sans-serif;text-anchor:middle;fill:#52656b}}
 table{{border-collapse:collapse;width:100%}}th,td{{border:1px solid #c5ced1;padding:5px 8px;text-align:left}}tr{{break-inside:avoid}}</style></head><body>
 <h1>Aufstellplan {html.escape(titel)}</h1><p>{date.today():%d.%m.%Y} · Spiel {str(e.spiel).replace('.', ',')} mm rundum · Buchstabe = Reihe über die Tischbreite, Zahl = Loch entlang der Tischlänge, gezählt ab der Tischecke A1. Orange = Bolzen, rot = Naht, grün = Schnellspanner. Insgesamt {sum(len(b.spanner) for b in gut)} Schnellspanner.</p>
-{''.join(s)}<table><thead><tr><th>Block</th><th>Löcher</th><th>Art</th><th>hält</th><th>Schnellspanner</th><th>Höhe mm</th><th>Material (Vorschlag)</th></tr></thead><tbody>{zeilen}</tbody></table>{schrauben}
+{''.join(s)}<table><thead><tr><th>Block</th><th>Löcher</th><th>Art</th><th>hält</th><th>Schnellspanner</th><th>Höhe mm</th><th>Material (Vorschlag)</th></tr></thead><tbody>{zeilen}</tbody></table>{wahl}
 {f'<h2>Hinweise</h2><ul>{offen}</ul>' if offen else ''}</body></html>"""
 
 
@@ -141,9 +145,11 @@ def paket(planer, artikel, revision):
         z.writestr("Aufstellplan.html", aufstellplan(planer, " ".join(t for t in (artikel, revision) if t) or "ohne Artikelnummer"))
         anzahl = sum(len(b.spanner) for b in planer.bloecke if not b.fehler)
         if anzahl and planer.e.sp_seitlich:
-            ecken, dreiecke, _ = dichtes_netz(distanzplatte(planer.e))
-            name = f"{kopf}_Distanzplatte_{anzahl}x_drucken"
-            z.writestr(f"Druck/{name}.3mf", drei_mf(ecken, dreiecke, name))
+            satz = wechsel(planer.e)
+            for name, form in (("Distanzplatte", distanzplatte), *([("Wechselhalter", wechselhalter)] if satz else [])):
+                ecken, dreiecke, _ = dichtes_netz(form(planer.e))
+                name = f"Spannersatz/{name}" if satz else f"Druck/{kopf}_{name}_{anzahl}x_drucken"
+                z.writestr(f"{name}.3mf", drei_mf(ecken, dreiecke, name.split("/")[1]))
         for b in planer.bloecke:
             if b.fehler:
                 continue

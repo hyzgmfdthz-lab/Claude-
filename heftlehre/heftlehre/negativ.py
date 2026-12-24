@@ -15,7 +15,7 @@ from OCP.gp import gp_Ax1, gp_Ax2, gp_Circ, gp_Dir, gp_Pnt
 from OCP.TopAbs import TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
 
-from .vorrichtung import (HOCH, Block, Planer, _aufraeumen, _aussparungen, _prisma, _saeulen, _schneide, _schrift, _spanner,
+from .vorrichtung import (wechsel, HOCH, Block, Planer, _aufraeumen, _aussparungen, _prisma, _saeulen, _schneide, _schrift, _spanner,
                           _verbinde, _zug, _zylinder, abstand, huelle, ueberlappt)
 
 FUGE = 0.15            # halbe Fuge zwischen zwei Segmenten
@@ -58,7 +58,9 @@ class Negativ(Planer):
             return False
         if not self._saeule_frei(b, (self.pt[:, 0] == teil.nr) & (np.abs(self.ps - s) < 45)):
             return False
-        return not any(a.seite and oben > a.konsole_oben(self.e) and ueberlappt(b.saeule(), a.konsole(self.e)) for a in self.elemente)
+        return not any(a.seite and ((oben > a.konsole_oben(self.e) and ueberlappt(b.saeule(), a.konsole(self.e)))
+                                    or (wechsel(self.e) and oben > a.nut_unten(self.e) and ueberlappt(b.saeule(), a.weg_unten(self.e))))
+                       for a in self.elemente)
 
     def _rippen(self, teil):
         """Zusammenhängende waagerechte Rohrstücke, auf denen eine Rippe stehen kann."""
@@ -178,7 +180,7 @@ class Negativ(Planer):
         b.lo, b.hi, b.risse = lo, hi, innen
         rand = huelle(punkte)
         frei = [(l, p) for l, p in self._raster(np.maximum(p0 - 60, lo + steg + 1), np.minimum(p1 + 60, hi - steg - 1))
-                if abstand(p, rand) < 45 and self._loch_frei(p, innen)]
+                if abstand(p, rand) < 45 and self._loch_frei(p, innen + self._wege(self.elemente))]
         passt = lambda ps: (np.ptp(np.vstack([[p0, p1], *[[p - steg, p + steg] for p in ps]]), axis=0) <= e.druck_xy).all()
         paare = [(np.linalg.norm(p - q), n, m) for n, (_, p) in enumerate(frei) for m, (_, q) in enumerate(frei[:n]) if passt([p, q])]
         if not paare:

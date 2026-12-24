@@ -9,7 +9,7 @@ const MASSE = ['spiel', 'spiel_anschlag', 'freiraum', 'form_abstand', 'stuetzwei
 // Aus dem AMF-Katalog; bei verstellbaren Maßen die Mitte des Bereichs
 const SPANNER = {
   '6802-2': { sp_seitlich: 1, sp_laengs: 20, sp_loch: 5.5, sp_weite: 34, sp_hoehe: 15.5, sp_griff: 80, sp_luft: 130, sp_spalt: 5, sp_lochhoehe: 7.75, sp_wand: 18,
-    text: 'Wird mit 2 Schrauben M5 × 40 seitlich an eine gedruckte Wand geschraubt. Dazwischen kommt je Spanner eine kleine Distanzplatte, sie liegt bei den Druckdateien.' },
+    text: 'Spindel und Druckstück sind dabei.' },
   '6800-2': { sp_seitlich: 0, sp_laengs: 20, sp_quer: 27, sp_loch: 4.2, sp_weite: 34, sp_hoehe: 0.75, sp_griff: 89, sp_luft: 140,
     text: 'Wird mit 4 Schrauben M5 von oben in den Druck geschraubt.' },
 };
@@ -183,6 +183,7 @@ async function plane(liste = null) {
   $('planen').disabled = $('export').disabled = true;
   const einstellung = { raster: mass.r, rand: mass.rand, tisch_l: mass.L, tisch_b: mass.B };
   einstellung.sp_seitlich = +$('sp_seitlich').value;
+  einstellung.sp_wechsel = +$('sp_wechsel').value;
   for (const id of MASSE) einstellung[id] = feld(id);
   const e = gruppe.userData.lage.elements;
   try {
@@ -223,6 +224,16 @@ function zeichneSpanner({ kontakt, fuss, richtung }) {
   const c = feld('sp_laengs'), spalt = feld('sp_spalt'), seitlich = $('sp_seitlich').value === '1', hebel = feld('sp_luft') + kontakt[2] - fuss[2];
   for (const v of [-1, 1]) teil(c + 12, 2, arm + 6, 0, v * (spalt / 2 + 1), (arm + 6) / 2, stahl);
   if (!seitlich) teil(c + 12, feld('sp_quer') + 14, 2, 0, 0, 1, stahl);
+  if (seitlich && $('sp_wechsel').value === '1') {      // Wechselhalter: Platte und Wand
+    const gelb = new THREE.MeshStandardMaterial({ color: 0xe0b25a, roughness: 0.7 }), m = feld('sp_weite') + 14 - weit, innen = spalt / 2 + 2;
+    teil(42, 2 * innen + 20, 6, m, 0, -3, gelb);
+    const profil = new THREE.Shape([[-13, -6], [-13, -7.5], [-21, -15.5], [-21, -18], [21, -18], [21, -15.5], [13, -7.5], [13, -6]].map(p => new THREE.Vector2(...p)));
+    const schwanz = new THREE.Mesh(new THREE.ExtrudeGeometry(profil, { depth: 2 * innen + 20, bevelEnabled: false }), gelb);
+    schwanz.rotation.x = Math.PI / 2;
+    schwanz.position.set(m, innen + 10, 0);
+    g.add(schwanz);
+    teil(42, 10, feld('sp_wand'), m, innen + 5, feld('sp_wand') / 2, gelb);
+  }
   teil(weit + 18, 9, 12, -(weit + 18) / 2, 0, arm, stahl);
   teil(8, 13, hebel - 60, -c / 2, 0, 24 + (hebel - 60) / 2 - 12, stahl);
   teil(16, 18, 62, -c / 2, 0, hebel - 31, rot);
@@ -634,12 +645,16 @@ $('zeigeSpanner').onchange = (e) => { spanner.visible = e.target.checked; zeichn
 function wechsleSpanner() {
   const typ = SPANNER[$('spTyp').value];
   if (typ) for (const [k, w] of Object.entries(typ)) if (k !== 'text') $(k).value = w;
+  const wechsel = $('sp_wechsel').value === '1';
+  if ($('sp_seitlich').value === '1' && typ) typ.text = wechsel
+    ? 'Der Spanner sitzt auf einem gedruckten Halter. Baugruppe einlegen, Halter längs zum Rohr bis zum Anschlag einschieben, spannen. Die Halter passen in alle Vorrichtungen.'
+    : 'Wird mit 2 Schrauben M5 × 40 seitlich an eine gedruckte Wand geschraubt. Dazwischen kommt je Spanner eine gedruckte Distanzplatte.';
   $('spText').textContent = typ?.text ?? 'Bitte alle Maße am vorhandenen Spanner nachmessen.';
   $('spMasse').hidden = !!typ;
   for (const l of document.querySelectorAll('[data-fuss]')) l.hidden = l.dataset.fuss !== $('sp_seitlich').value;
 }
 $('spTyp').onchange = () => { wechsleSpanner(); if (bloecke.length || laeuft) plane(); };
-$('sp_seitlich').onchange = $('spTyp').onchange;
+$('sp_seitlich').onchange = $('sp_wechsel').onchange = $('spTyp').onchange;
 wechsleSpanner();
 baueTisch();
 requestAnimationFrame(() => blick('tisch'));
