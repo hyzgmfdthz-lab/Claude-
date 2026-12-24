@@ -38,18 +38,19 @@ Vorrichtung nachmessen.
 ## Schnellspanner
 
 Voreingestellt ist der Senkrechtspanner AMF 6802 Größe 2 auf einem **Wechselhalter**. Der Halter hat unten
-einen Schwalbenschwanz und wird längs zum Rohr bis zum Anschlag in eine Nut der Vorrichtung geschoben. Die Nut
-ist in allen Vorrichtungen gleich, ein Satz Halter mit Spannern reicht deshalb für alle. Ablauf: Baugruppe
-einlegen, Halter mit offenem Spanner einschieben, spannen. Die Druckdateien liegen im Ordner `Spannersatz`
-und werden nur einmal gebraucht: je Spanner ein Wechselhalter (liegt beim Drucken auf der Wand, ohne Stützen),
-eine Distanzplatte für den Spalt zwischen den Fußblechen, 2 Schrauben M5 × 30 mit Sicherungsmuttern.
+ein Bajonett. Ablauf: Baugruppe einlegen, Spanner öffnen, Halter mit dem Hebel längs zum Rohr von oben einstecken,
+eine Vierteldrehung im Uhrzeigersinn bis zum Anschlag, spannen. Die Fassung ist in allen Vorrichtungen gleich, ein
+Satz Halter mit Spannern reicht deshalb für alle. Die Druckdateien liegen im Ordner `Spannersatz` und werden nur
+einmal gebraucht: je Spanner ein Wechselhalter (liegt beim Drucken auf der Wand, ohne Stützen), eine Distanzplatte
+für den Spalt zwischen den Fußblechen, 2 Innensechskantschrauben M5 × 25 (Köpfe versenkt in der Wand) mit Scheiben und Sicherungsmuttern. Das `Probestueck` ist eine
+einzelne Fassung mit Gegenfläche zum Testen von Passung und Spannkraft.
 **Maße des Halters nicht mehr ändern, sobald Vorrichtungen gedruckt sind.** Sie stehen in `vorrichtung.py`
 bei `HALTER`; auch die Spannermaße in der Oberfläche verändern ihn.
 
 Wählbar sind auch ein fest angeschraubter Spanner, der AMF 6800 Größe 2 (von oben verschraubt) und eigene Maße.
 
 Geplant wird je ein Spanner an den Enden jedes Rohrs und an jedem Formteil, sofern Halter, Arm, geöffneter
-Hebel und Einschubweg Platz haben. Hebel zeigen bevorzugt zur Arbeitskante. Fehlt der Platz, steht das in den
+Hebel und Vierteldrehung Platz haben. Hebel zeigen bevorzugt zur Arbeitskante. Fehlt der Platz, steht das in den
 Hinweisen. **Die Maße stammen aus dem AMF-Katalog, die Dicke der Fußbleche (2 mm) ist angenommen. Die
 Festigkeit der gedruckten Teile ist nicht nachgewiesen:** erst einen Halter mit einem Block probedrucken.
 

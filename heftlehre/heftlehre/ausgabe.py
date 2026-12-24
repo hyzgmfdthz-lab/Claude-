@@ -13,7 +13,7 @@ from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCP.TopLoc import TopLoc_Location
 
 from .lage import vernetze
-from .vorrichtung import distanzplatte, loch_name, wechsel, wechselhalter
+from .vorrichtung import distanzplatte, loch_name, probestueck, wechsel, wechselhalter
 
 
 def dichtes_netz(form):
@@ -120,9 +120,9 @@ def aufstellplan(planer, titel):
     n = sum(len(b.spanner) for b in gut)
     wahl = "" if not n else (
         f"<h2>Spanner einsetzen</h2><p>Du brauchst {n} Wechselhalter mit Spanner. Sie passen in jede Vorrichtung, der Satz wird nur einmal gebaut. "
-        f"Baugruppe einlegen, Spanner öffnen, Halter längs zum Rohr bis zum Anschlag in die Nut schieben, dann spannen.</p>"
-        f"<p>Einmalig je Halter: Spanner auf die Platte stellen, Distanzplatte zwischen die beiden Fußbleche schieben, mit 2 Schrauben M5 × 30, "
-        f"Scheiben und Sicherungsmuttern seitlich verschrauben. Druckstück so einstellen, dass es das Teil nur leicht hält.</p>" if wechsel(e) else
+        f"Baugruppe einlegen. Spanner öffnen, Halter mit dem Hebel längs zum Rohr von oben einstecken, eine Vierteldrehung im Uhrzeigersinn bis zum Anschlag, dann spannen.</p>"
+        f"<p>Einmalig je Halter: Spanner auf die Platte stellen, Distanzplatte zwischen die beiden Fußbleche schieben, mit 2 Innensechskantschrauben M5 × 25 "
+        f"verschrauben: Köpfe versenkt in der Wand, Scheiben und Sicherungsmuttern auf der freien Seite. Druckstück so einstellen, dass es das Teil nur leicht hält.</p>" if wechsel(e) else
         f"<h2>Schnellspanner anschrauben</h2><p>Je Spanner: 2 Schrauben M5 × 40 mit Scheiben und Muttern, 1 gedruckte Distanzplatte. "
         f"Insgesamt {2 * n} Schrauben und {n} Distanzplatten. Spanner auf den Absatz stellen, Distanzplatte zwischen die beiden Fußbleche "
         f"schieben, seitlich durch die Wand verschrauben. Druckstück so einstellen, dass es das Teil nur leicht hält.</p>" if e.sp_seitlich else "")
@@ -146,7 +146,7 @@ def paket(planer, artikel, revision):
         anzahl = sum(len(b.spanner) for b in planer.bloecke if not b.fehler)
         if anzahl and planer.e.sp_seitlich:
             satz = wechsel(planer.e)
-            for name, form in (("Distanzplatte", distanzplatte), *([("Wechselhalter", wechselhalter)] if satz else [])):
+            for name, form in (("Distanzplatte", distanzplatte), *([("Wechselhalter", wechselhalter), ("Probestueck", probestueck)] if satz else [])):
                 ecken, dreiecke, _ = dichtes_netz(form(planer.e))
                 name = f"Spannersatz/{name}" if satz else f"Druck/{kopf}_{name}_{anzahl}x_drucken"
                 z.writestr(f"{name}.3mf", drei_mf(ecken, dreiecke, name.split("/")[1]))

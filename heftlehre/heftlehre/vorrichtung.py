@@ -15,7 +15,7 @@ import numpy as np
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon, BRepBuilderAPI_Transform
 from OCP.BRepGProp import BRepGProp
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakePrism
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakePrism
 from OCP.BRep import BRep_Builder
 from OCP.collections import List_TopoDS_Shape
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
@@ -57,7 +57,7 @@ class Einstellung:
     sp_laengs: float = field(default=20, metadata={"von": 0, "bis": 100})     # C
     sp_quer: float = field(default=27, metadata={"von": 0, "bis": 100})       # nur waagerechter Fuß
     sp_loch: float = field(default=5.5, metadata={"von": 1, "bis": 14})
-    sp_weite: float = field(default=34, metadata={"von": 15, "bis": 200})     # Druckstück bis vorderes Loch, 17..42
+    sp_weite: float = field(default=38, metadata={"von": 15, "bis": 200})     # Druckstück bis vorderes Loch, 17..42
     sp_hoehe: float = field(default=15.5, metadata={"von": 0, "bis": 120})    # HW, 11,5..19,5
     sp_griff: float = field(default=80, metadata={"von": 0, "bis": 300})      # L2, geöffneter Hebel
     sp_luft: float = field(default=130, metadata={"von": 20, "bis": 400})     # H1 - HW, Hebel über dem Rohr
@@ -96,7 +96,7 @@ class Block:
     loecher: list = None           # [(Spalte, Reihe), ...]
     wunsch: set = None             # Löcher, die möglichst beibehalten werden
     seite: int = 0                 # Schnellspanner: 0 keiner, +1/-1 Seite quer zum Rohr
-    wandseite: int = 1          # Fester Halter: Seite der Wand; Wechselhalter: offene Seite der Nut
+    wandseite: int = 1          # Fester Halter: Seite der Wand links oder rechts vom Spanner
     kontakt: float = 0.0           # Höhe, auf der das Druckstück aufsetzt
     profil: np.ndarray = None      # Formteil: Nest-Querschnitt (quer, Höhe)
     zug: list = None               # Rippe im Negativ: Folge von Abschnitten
@@ -135,24 +135,31 @@ class Block:
         return self.podest(self.breite / 2 - 2, e, rand)
 
     def podest(self, von, e, rand=0.0):
-        """Fester Halter: nur auf der Wandseite breit, sonst fehlen Tischlöcher. Wechselhalter: Anschlag gegenüber der offenen Seite."""
+        """Fester Halter: nur auf der Wandseite breit, sonst fehlen Tischlöcher."""
         w = sorted((self.seite * von, self.seite * konsole_ende(e)))
         rechts = konsole_halb(e)
-        links = rechts + NUTSPIEL + ANSCHLAG if wechsel(e) else 11 if e.sp_seitlich else rechts
+        links = 11 if e.sp_seitlich and not wechsel(e) else rechts
         mitte = self.laengs[:2] * self.wandseite * (rechts - links) / 2
         return self.rechteck(*w, (rechts + links) / 2, rand) + mitte
 
-    def weg(self, e, von, bis):
-        """Grundriss, den der Wechselhalter beim Einschieben längs zum Rohr überstreicht."""
-        halb = konsole_halb(e)
-        return self.rechteck(*sorted((self.seite * von, self.seite * bis)), halb + 1) + self.laengs[:2] * self.wandseite * (2 * halb + 1)
+    def kreis_um_halter(self, e, radius):
+        """Grundriss, den der Wechselhalter beim Drehen überstreicht."""
+        m = self.saeule_mitte + self.quer * self.seite * halter_mitte(e)
+        return np.array([m[:2] + radius / math.cos(math.pi / 16) * np.array([math.cos(w), math.sin(w)]) for w in np.arange(16) * math.pi / 8])
 
-    def weg_unten(self, e):
-        m = halter_mitte(e)
-        return self.weg(e, m - HALTER / 2 - 1, m + HALTER / 2 + 1)
+    def drehraum(self, e):
+        return self.kreis_um_halter(e, HALTER + 1)
 
-    def nut_unten(self, e):
-        return self.konsole_oben(e) - NUTTIEFE
+    def schwenkraum(self, e):
+        """Offener Spanner bei der Vierteldrehung: Hebel erst längs zum Rohr, am Ende vom Rohr weg."""
+        u = (self.quer * self.seite)[:2]
+        v, weit = np.array([-u[1], u[0]]), e.sp_laengs / 2 + 12 + e.sp_griff
+        m = self.saeule_mitte[:2] + u * halter_mitte(e)
+        hebel = [m + weit * (math.cos(w) * u + math.sin(w) * v) for w in np.linspace(0, math.pi / 2, 7)]
+        return huelle(np.vstack([self.kreis_um_halter(e, 40), hebel, [m + weit * u - 14 * v, m + weit * v - 14 * u]]))
+
+    def fassung_unten(self, e):
+        return self.konsole_oben(e) - TIEFE
 
     def wand(self, e):
         """Wand neben dem senkrechten Spannerfuß: der Spanner wird seitlich angeschraubt."""
@@ -176,10 +183,13 @@ BLECH = 2.0             # angenommene Dicke eines Fußblechs, verschiebt den Spa
 WANDDICKE = 20.0
 
 
-# Wechselhalter: Platte und Wand auf einem Schwalbenschwanz, der längs zum Rohr in die Nut der Vorrichtung geschoben wird.
-# In allen Vorrichtungen gleich, damit ein Satz Spanner reicht. Maße deshalb nicht mehr ändern, sobald gedruckt wurde.
-HALTER, PLATTE, HALTERWAND = 42.0, 6.0, 10.0
-NUTTIEFE, NUTSPIEL, ANSCHLAG = 12.4, 0.35, 4.0
+# Wechselhalter mit Bajonett: runde Platte mit Wand, darunter ein Hals und ein Fuß mit zwei Flügeln. Von oben einstecken,
+# eine Vierteldrehung im Uhrzeigersinn bis zum Anschlag. In allen Vorrichtungen gleich, damit ein Satz Spanner reicht.
+# Maße deshalb nicht mehr ändern, sobald gedruckt wurde.
+HALTER, PLATTE, HALTERWAND = 21.5, 6.0, 10.0       # HALTER: Radius von Platte und Flügeln
+LIPPE, FLUEGEL, TIEFE, LUFT = 3.0, 14.0, 14.4, 0.35  # Höhen unter der Konsole, Luft rundum
+KOPF = 5.2                                          # versenkte Schraubenköpfe
+NOCKE_INNEN, NOCKE_WINKEL = 16.8, 14.0              # Anschlag auf der Konsole, Winkel in Grad je Seite
 
 
 def wechsel(e):
@@ -187,26 +197,22 @@ def wechsel(e):
 
 
 def halter_mitte(e):
-    """Abstand der Haltermitte vom Druckstück; der Fuß beginnt 6 mm vor dem vorderen Loch."""
-    return e.sp_weite - 7 + HALTER / 2
+    """Abstand der Drehachse vom Druckstück: Mitte des Spannerfußes."""
+    return e.sp_weite + e.sp_laengs / 2
 
 
 def konsole_ende(e):
-    return halter_mitte(e) + HALTER / 2 + 8 if wechsel(e) else e.sp_weite + e.sp_laengs + 12
+    return halter_mitte(e) + HALTER + 8 if wechsel(e) else e.sp_weite + e.sp_laengs + 12
+
+
+def halter_halb(e):
+    return e.sp_spalt / 2 + BLECH + HALTERWAND
 
 
 def konsole_halb(e):
     if wechsel(e):
-        return e.sp_spalt / 2 + BLECH + HALTERWAND
+        return halter_halb(e) + 2
     return e.sp_spalt / 2 + BLECH + WANDDICKE if e.sp_seitlich else e.sp_quer / 2 + 8
-
-
-def _schwalbe(e, spiel=0.0, oben=0.0):
-    """Querschnitt (Abstand vom Druckstück, Höhe über der Konsole), 45 Grad, damit er ohne Stützen druckt."""
-    m, a, h = halter_mitte(e), HALTER / 2 + spiel, HALTER / 2 - 8 + spiel
-    tief = 12 + (NUTTIEFE - 12 if spiel else 0)
-    halb = [(h, oben), (h, -1.5), (a, -9.5), (a, -tief)]
-    return [(m - u, z) for u, z in halb] + [(m + u, z) for u, z in halb[::-1]]
 
 
 # ---------- ebene Geometrie ----------
@@ -343,9 +349,10 @@ class Planer:
     def _spanner_frei(self, b):
         """Konsole steht frei, und über ihr ist Platz für Arm, Spanner und Griff."""
         e, oben = self.e, b.konsole_oben(self.e)
-        if (b.nut_unten(e) < e.fuss if wechsel(e) else oben < e.fuss + 6) or b.breite / 2 > e.sp_weite - 8:
+        if (b.fassung_unten(e) < e.fuss if wechsel(e) else oben < e.fuss + 6) \
+                or b.breite / 2 > (halter_mitte(e) - HALTER - 0.5 if wechsel(e) else e.sp_weite - 8):
             return False
-        if wechsel(e) and not self._weg_frei(b):
+        if wechsel(e) and not self._drehen_frei(b):
             return False
         konsole, luft = b.konsole(e), b.luftraum(e)
         unten, hoch = self.pp[:, 2] - self.pr, self.pp[:, 2] + self.pr
@@ -370,42 +377,45 @@ class Planer:
                 return False
         return True
 
-    def _weg_frei(self, b):
-        """Der Wechselhalter lässt sich mit offenem Spanner einschieben, auch wenn die Baugruppe schon liegt."""
+    def _drehen_frei(self, b):
+        """Der Wechselhalter lässt sich mit offenem Spanner einstecken und drehen, auch wenn die Baugruppe schon liegt."""
         e = self.e
-        nut, fuss = b.nut_unten(e), b.kontakt - e.sp_hoehe
-        unten, oben = b.weg_unten(e), b.weg(e, 20, e.sp_weite + e.sp_laengs + 12 + e.sp_griff)
+        tiefe, hebel = b.fassung_unten(e), b.kontakt + 2
+        unten, oben = b.drehraum(e), b.schwenkraum(e)
         hoch, tief = self.pp[:, 2] + self.pr, self.pp[:, 2] - self.pr < b.kontakt + e.sp_luft
-        if (self._im_grundriss(unten, 1) & (hoch > nut) & tief).any() or (self._im_grundriss(oben, 1) & (hoch > fuss) & tief).any():
+        if (self._im_grundriss(unten, 0) & (hoch > tiefe) & tief).any() or (self._im_grundriss(oben, 0) & (hoch > hebel) & tief).any():
             return False
         for lo, hi in self.boxen.values():
             k = self._kasten(lo, hi)
-            if lo[2] < b.kontakt + e.sp_luft and ((hi[2] > nut and ueberlappt(unten, k, 1)) or (hi[2] > fuss and ueberlappt(oben, k, 1))):
+            if lo[2] < b.kontakt + e.sp_luft and ((hi[2] > tiefe and ueberlappt(unten, k, 0)) or (hi[2] > hebel and ueberlappt(oben, k, 0))):
                 return False
-        konsole = b.konsole(e)
         for a in self.bloecke:
             if a.fehler or a.d is None:
                 continue
-            if (a.oben > nut and ueberlappt(unten, a.saeule())) or (a.oben > fuss and ueberlappt(oben, a.saeule())):
+            if (a.oben > tiefe and ueberlappt(unten, a.saeule())) or (a.oben > hebel and ueberlappt(oben, a.saeule())):
                 return False
-            if a.seite and ((a.konsole_oben(e) > nut and ueberlappt(unten, a.konsole(e)))
-                            or (b.konsole_oben(e) > a.nut_unten(e) and ueberlappt(a.weg_unten(e), konsole))):
+            if a.seite and ((a.konsole_oben(e) + PLATTE > tiefe and ueberlappt(unten, a.konsole(e)))
+                            or (b.konsole_oben(e) + PLATTE > a.fassung_unten(e) and ueberlappt(a.drehraum(e), b.konsole(e)))
+                            or ueberlappt(unten, a.drehraum(e))
+                            # Einer von beiden muss sich drehen lassen, während der andere schon steht
+                            or (ueberlappt(oben, a.luftraum(e)) and ueberlappt(a.schwenkraum(e), b.luftraum(e)))):
                 return False
-            if nut < e.fuss + BOLZENHOCH and any(abstand(self._loch(*l), unten) < e.bolzenkopf / 2 for l in a.loecher or ()):
+            if tiefe < e.fuss + BOLZENHOCH and any(abstand(self._loch(*l), unten) < e.bolzenkopf / 2 for l in a.loecher or ()):
                 return False
         return True
 
-    def _wege(self, bloecke):
-        """Einschubwege, in denen kein Tischbolzen stehen darf."""
+    def _drehraeume(self, bloecke):
+        """Grundrisse, in denen kein Tischbolzen stehen darf."""
         e = self.e
-        return [a.weg_unten(e) for a in bloecke if a.seite and not a.fehler and wechsel(e) and a.nut_unten(e) < e.fuss + BOLZENHOCH]
+        return [a.drehraum(e) for a in bloecke if a.seite and not a.fehler and wechsel(e) and a.fassung_unten(e) < e.fuss + BOLZENHOCH]
 
     def _griffe_frei(self, b):
         """Der neue Block steht keinem schon gesetzten Spanner im Weg."""
         return not any(a.seite and not a.fehler and (
             (b.oben > a.kontakt + 2 and ueberlappt(a.luftraum(self.e), b.saeule()))
             or (b.oben > a.konsole_oben(self.e) and ueberlappt(a.konsole(self.e), b.saeule(), 2))
-            or (wechsel(self.e) and b.oben > a.nut_unten(self.e) and ueberlappt(a.weg_unten(self.e), b.saeule()))) for a in self.bloecke)
+            or (wechsel(self.e) and ((b.oben > a.fassung_unten(self.e) and ueberlappt(a.drehraum(self.e), b.saeule()))
+                                      or (b.oben > a.kontakt + 2 and ueberlappt(a.schwenkraum(self.e), b.saeule()))))) for a in self.bloecke)
 
     def _stelle(self, b, spanner, seite=0):
         """Block verankern. Mit Spanner werden beide Seiten versucht."""
@@ -414,7 +424,7 @@ class Planer:
             return
         erste = seite or (-1 if b.quer[:2] @ self.kante < -0.3 else 1)
         for b.seite in ((erste,) if self.nur_seite else (erste, -erste)) if spanner else (0,):
-            for b.wandseite in (1, -1) if b.seite and self.e.sp_seitlich else (1,):
+            for b.wandseite in (1, -1) if b.seite and self.e.sp_seitlich and not wechsel(self.e) else (1,):
                 if (not b.seite or self._spanner_frei(b)) and (self.ohne_fuss or self._befestige(b)):
                     return
         # Die gewünschte Seite bleibt stehen, damit die Oberfläche die Wahl weiter anzeigt
@@ -443,7 +453,7 @@ class Planer:
         if any(ueberlappt(sockel, a) for a in nachbarn):
             return False
         moeglich = [(l, p, p - m) for l, p in self._raster(sockel.min(0) - kopf - 1.2 * e.raster, sockel.max(0) + kopf + 1.2 * e.raster)
-                    if self._loch_frei(p, risse + self._wege([b, *self.bloecke]))]
+                    if self._loch_frei(p, risse + self._drehraeume([b, *self.bloecke]))]
         kreis = np.array([(math.cos(w), math.sin(w)) for w in np.arange(24) * math.pi / 12]) * steg
         # Kurze Wege zuerst, bevorzugt je ein Bolzen auf gegenüberliegenden Seiten
         paare = sorted((np.linalg.norm(la) + np.linalg.norm(lb) + (0 if la @ lb < 0 else 80), n, k)
@@ -873,7 +883,9 @@ def _saeulen(b, e):
     form = [_prisma([(x, y, 0) for x, y in b.saeule()], HOCH * b.oben)]
     if b.seite:
         form.append(_prisma([(x, y, 0) for x, y in b.konsole(e)], HOCH * b.konsole_oben(e)))
-        if e.sp_seitlich and not wechsel(e):
+        if wechsel(e):
+            form.append(_nocke(e, _ort(b, e)))
+        elif e.sp_seitlich:
             form.append(_prisma([(x, y, 0) for x, y in b.wand(e)], HOCH * (b.konsole_oben(e) + e.sp_wand)))
     return form
 
@@ -895,11 +907,8 @@ def _aussparungen(b, e):
         ab += _mulde(b)
     if b.seite:
         oben = b.konsole_oben(e)
-        if wechsel(e):            # Nut, am einen Ende offen
-            v, von = b.laengs * b.wandseite, -konsole_halb(e) - NUTSPIEL
-            fuss = b.saeule_mitte * [1, 1, 0] + v * von + HOCH * oben
-            ab.append(_prisma([fuss + b.quer * b.seite * u + HOCH * z for u, z in _schwalbe(e, NUTSPIEL, 1)], v * (konsole_halb(e) - von + 1)))
-            return ab
+        if wechsel(e):
+            return ab + _fassung(e, _ort(b, e))
         if e.sp_seitlich:         # zwei waagerechte Durchgangslöcher durch die Wand
             for i in (0, 1) if e.sp_laengs else (0,):
                 p = b.saeule_mitte * [1, 1, 0] + b.quer * b.seite * (e.sp_weite + i * e.sp_laengs) + HOCH * (oben + e.sp_lochhoehe)
@@ -921,17 +930,72 @@ def distanzplatte(e):
     return _schneide(_prisma(ecken, HOCH * dick), loecher)
 
 
+# Bajonett. ort(u, v, z) rechnet um: u Abstand vom Druckstück, v längs zum Rohr, z Höhe über der Konsole.
+
+def _ort(b, e):
+    u, grund = b.quer * b.seite, b.saeule_mitte * [1, 1, 0] + HOCH * b.konsole_oben(e)
+    v = np.cross(HOCH, u)                # nie gespiegelt: derselbe Halter muss überall passen
+    return lambda x, y, z: grund + u * x + v * y + HOCH * z
+
+
+def _rund(ort, m, r, z0, z1, r1=None):
+    unten = ort(m, 0, z0)
+    achse = ort(m, 0, z0 + 1) - unten
+    if r1 is None:
+        return _zylinder(unten, achse, r, z1 - z0)
+    return BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(*map(float, unten)), gp_Dir(*map(float, achse))), float(r), float(r1), float(z1 - z0)).Shape()
+
+
+def _quader(ort, u, v, z):
+    return _prisma([ort(u[0], v[0], z[0]), ort(u[1], v[0], z[0]), ort(u[1], v[1], z[0]), ort(u[0], v[1], z[0])], ort(0, 0, z[1]) - ort(0, 0, z[0]))
+
+
+def _sektor(ort, m, innen, aussen, von, bis, z):
+    """Kreisringstück, Winkel in Grad ab der Richtung vom Rohr weg."""
+    w = np.radians(np.linspace(von, bis, max(2, round((bis - von) / 5))))
+    ecken = [(innen * math.cos(x), innen * math.sin(x)) for x in w] + [(aussen * math.cos(x), aussen * math.sin(x)) for x in w[::-1]]
+    return _prisma([ort(m + x, y, z[0]) for x, y in ecken], ort(0, 0, z[1]) - ort(0, 0, z[0]))
+
+
+def _nocke(e, ort):
+    return _sektor(ort, halter_mitte(e), NOCKE_INNEN, HALTER + 7.5, -NOCKE_WINKEL, NOCKE_WINKEL, (-1, PLATTE - 0.5))
+
+
+def _fassung(e, ort):
+    """Einsteckkanal längs zum Rohr und Drehraum darunter; die Lippen sind 45 Grad schräg und drucken ohne Stützen."""
+    m, hals, halb = halter_mitte(e), halter_halb(e) + LUFT, HALTER + 5
+    kegel = -LIPPE - (HALTER - halter_halb(e))
+    return [_quader(ort, (m - hals, m + hals), (-halb, halb), (-TIEFE, 1)),
+            _rund(ort, m, HALTER + LUFT, -TIEFE, kegel), _rund(ort, m, HALTER + LUFT, kegel, -LIPPE, hals)]
+
+
 def wechselhalter(e, ort=None):
-    """Spannerhalter zum Einschieben. Ohne Angabe von ort in Drucklage: liegt auf der Wand, braucht keine Stützen."""
-    halb, m, innen = konsole_halb(e), halter_mitte(e), e.sp_spalt / 2 + BLECH
+    """Spannerhalter mit Bajonett. Ohne Angabe von ort in Drucklage: liegt auf der Wand, braucht keine Stützen."""
+    halb, m, innen = halter_halb(e), halter_mitte(e), e.sp_spalt / 2 + BLECH
     ort = ort or (lambda u, v, z: np.array([u, z, halb - v]))
-    lang = lambda profil, von, bis: _prisma([ort(u, von, z) for u, z in profil], ort(0, bis, 0) - ort(0, von, 0))
-    kasten = lambda z0, z1: [(m - HALTER / 2, z0), (m + HALTER / 2, z0), (m + HALTER / 2, z1), (m - HALTER / 2, z1)]
-    form = _verbinde(lang(kasten(0, PLATTE), -halb, halb),
-                     [lang(_schwalbe(e, 0, 1), -halb, halb), lang(kasten(PLATTE - 1, PLATTE + e.sp_wand), innen, halb)])
+    kegel = -LIPPE - (HALTER - halb)
+    form = _verbinde(_rund(ort, m, HALTER, 0, PLATTE),
+                     [_rund(ort, m, halb, kegel - 1, 1), _rund(ort, m, HALTER, kegel, -LIPPE, halb), _rund(ort, m, HALTER, -FLUEGEL, kegel),
+                      BRepAlgoAPI_Common(_rund(ort, m, HALTER, PLATTE - 1, PLATTE + e.sp_wand),
+                                         _quader(ort, (m - 30, m + 30), (innen, halb), (PLATTE - 1, PLATTE + e.sp_wand))).Shape()])
+    form = BRepAlgoAPI_Common(form, _quader(ort, (m - 30, m + 30), (-halb, halb), (-30, 60))).Shape()
     achse = ort(0, 1, 0) - ort(0, 0, 0)
-    return _schneide(form, [_zylinder(ort(e.sp_weite + i, innen - 1, PLATTE + e.sp_lochhoehe), achse, e.sp_loch / 2, halb - innen + 2)
-                            for i in sorted({0, e.sp_laengs})])
+    ab = [_zylinder(ort(e.sp_weite + i, innen - 1, PLATTE + e.sp_lochhoehe), achse, e.sp_loch / 2, halb - innen + 2) for i in sorted({0, e.sp_laengs})]
+    # Köpfe versenkt, sonst streifen sie beim Drehen am Block (M5: Kopf 8,5 × 5 mm)
+    ab += [_zylinder(ort(e.sp_weite + i, halb - KOPF, PLATTE + e.sp_lochhoehe), achse, e.sp_loch / 2 + 1.75, KOPF + 1) for i in sorted({0, e.sp_laengs})]
+    # Freistich für die Nocke: vom Einstecken (-90 Grad) bis zum Anschlag
+    ab.append(_sektor(ort, m, NOCKE_INNEN - LUFT, HALTER + 3, -100, NOCKE_WINKEL + 0.5, (-0.5, PLATTE + 0.01)))
+    return _aufraeumen(_schneide(form, ab))
+
+
+def probestueck(e):
+    """Fassung mit Gegenfläche für das Druckstück: Drehen und Spannen testen, ohne eine Vorrichtung zu drucken."""
+    boden, m = 6.0, halter_mitte(e)
+    ort = lambda u, v, z: np.array([u, v, z + TIEFE + boden], float)
+    halb, stand = konsole_halb(e), -TIEFE - boden
+    form = _verbinde(_quader(ort, (-15, konsole_ende(e)), (-halb, halb), (stand, 0)),
+                     [_quader(ort, (-15, m - HALTER - 1), (-halb, halb), (stand, PLATTE + e.sp_hoehe)), _nocke(e, ort)])
+    return _aufraeumen(_schneide(form, _fassung(e, ort)))
 
 
 def _mulde(b):
