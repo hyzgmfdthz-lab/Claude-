@@ -39,7 +39,8 @@ Vorrichtung nachmessen.
 
 Voreingestellt ist der Senkrechtspanner AMF 6802 Größe 2 auf einem **Wechselhalter**. Der Halter hat unten
 ein Bajonett. Ablauf: Baugruppe einlegen, Spanner öffnen, Halter mit dem Hebel längs zum Rohr von oben einstecken,
-eine Vierteldrehung im Uhrzeigersinn bis zum Anschlag, spannen. Die Fassung ist in allen Vorrichtungen gleich, ein
+eine Vierteldrehung bis zum Anschlag, spannen. Rechts oder links herum wählt das Programm je nach Platz und
+zeigt es im Aufstellplan (↻ ↺); der Halter ist für beide Richtungen derselbe. Die Fassung ist in allen Vorrichtungen gleich, ein
 Satz Halter mit Spannern reicht deshalb für alle. Die Druckdateien liegen im Ordner `Spannersatz` und werden nur
 einmal gebraucht: je Spanner ein Wechselhalter (liegt beim Drucken auf der Wand, ohne Stützen), eine Distanzplatte
 für den Spalt zwischen den Fußblechen, 2 Innensechskantschrauben M5 × 25 (Köpfe versenkt in der Wand) mit Scheiben und Sicherungsmuttern. Das `Probestueck` ist eine

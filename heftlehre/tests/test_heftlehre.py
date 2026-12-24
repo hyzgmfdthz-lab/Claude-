@@ -220,7 +220,7 @@ class Vorrichtung(unittest.TestCase):
 
     def test_wechselhalter(self):
         """Ein und derselbe Halter lässt sich überall einstecken und drehen, stößt am Anschlag an und hält gegen Abheben."""
-        hoch, geprueft, masse = np.array([0, 0, 1.0]), 0, set()
+        hoch, geprueft, masse, drehungen = np.array([0, 0, 1.0]), 0, set(), set()
         for name, bauart in (("klein_8", "bloecke"), ("klein_8", "negativ"), ("ventil", "bloecke")):
             _, antwort, planer = plane(name, bauart=bauart)
             self.assertEqual(antwort["negativ"], bauart == "negativ")
@@ -238,14 +238,18 @@ class Vorrichtung(unittest.TestCase):
                         c, d = math.cos(math.radians(grad)), math.sin(math.radians(grad))
                         halter = wechselhalter(e, lambda a, b, z: grund + u * (m + (a - m) * c - b * d) + v * ((a - m) * d + b * c) + hoch * (z + dz))
                         return volumen(BRepAlgoAPI_Common(halter, form).Shape())
+                    s = x.wandseite
+                    drehungen.add(s)
+                    self.assertGreater(gemeinsam(b.form, 60 * -s, 0.02), 5, "falsche Richtung gesperrt")
                     for grad, dz in ((90, 25), (90, 8), (90, 0.02), (60, 0.02), (30, 0.02), (0, 0.02)):   # leicht angehoben: Flächen liegen auf
                         for form in (b.form, *rohre):
-                            self.assertLess(gemeinsam(form, grad, dz), 0.1, f"{name} B{b.nr} {grad} {dz}")
-                    self.assertGreater(gemeinsam(b.form, -3, 0.02), 5, "Anschlag")
+                            self.assertLess(gemeinsam(form, grad * s, dz), 0.1, f"{name} B{b.nr} {grad} {dz}")
+                    self.assertGreater(gemeinsam(b.form, -3 * s, 0.02), 5, "Anschlag")
                     self.assertGreater(gemeinsam(b.form, 0, 1), 50, "Abheben")
                     geprueft += 1
         self.assertGreaterEqual(geprueft, 9)
         self.assertEqual(len(masse), 1)
+        self.assertEqual(drehungen, {1, -1})
         gedruckt = wechselhalter(e)
         # Spanner mit Schrauben bleibt im Drehkreis: Köpfe in der Wand versenkt, Muttern und Schraubenenden innen
         for u in (e.sp_weite, e.sp_weite + e.sp_laengs):
@@ -254,6 +258,24 @@ class Vorrichtung(unittest.TestCase):
             self.assertLess(math.hypot(abs(u - halter_mitte(e)) + 4.6, 14.5), 21.5)
         self.assertAlmostEqual(np.ptp(vernetze(gedruckt)[0], axis=0)[2], 29, 2)
         self.assertGreater(volumen(probestueck(e)), 5e4)
+
+    def hebel_frei(self, name):
+        """Jede Spannerstelle des festen Halters gibt es auch mit Bajonett, und der offene Hebel schwenkt frei durch."""
+        fest = plane(name, einstellung=dict(sp_wechsel=0))[1]
+        _, antwort, planer = plane(name)
+        zahl = lambda a: sum(len(b["spanner"]) if isinstance(b["spanner"], list) else bool(b["spanner"]) for b in a["bloecke"])
+        self.assertGreaterEqual(zahl(antwort), zahl(fest))
+        e, hoch = planer.e, np.array([0, 0, 1.0])
+        formen = [BRepBuilderAPI_Transform(t.form, server_lage(planer), True).Shape() for t in planer.fest] + [b.form for b in planer.bloecke]
+        for b in (b for b in planer.bloecke if b.seite):
+            u, l = b.quer * b.seite, np.cross(hoch, b.quer * b.seite) * b.wandseite
+            grund = b.saeule_mitte * [1, 1, 0] + u * halter_mitte(e) + hoch * (b.kontakt + 3)
+            for grad in range(0, 91, 15):
+                r = u * math.cos(math.radians(grad)) + l * math.sin(math.radians(grad))
+                q = np.cross(hoch, r) * 11
+                hebel = _prisma([grund - q, grund + r * 98 - q, grund + r * 98 + q, grund + q], hoch * 120)
+                for f in formen:
+                    self.assertLess(volumen(BRepAlgoAPI_Common(hebel, f).Shape()), 0.1, f"{name} B{b.nr} bei {grad} Grad")
 
     def test_waagerechter_fuss(self):
         masse = dict(sp_seitlich=0, sp_loch=4.2, sp_hoehe=0.75, sp_griff=89, sp_luft=140)
@@ -334,6 +356,7 @@ class Vorrichtung(unittest.TestCase):
 
 for _name in erzeugen.BAUGRUPPEN:
     setattr(Vorrichtung, f"test_baugruppe_{_name}", lambda self, n=_name: self.pruefe(n))
+    setattr(Vorrichtung, f"test_hebel_{_name}", lambda self, n=_name: self.hebel_frei(n))
 for _name in ("klein_8", "ventil"):
     setattr(Vorrichtung, f"test_negativ_{_name}", lambda self, n=_name: self.pruefe(n, "negativ"))
 

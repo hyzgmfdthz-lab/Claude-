@@ -104,6 +104,8 @@ def aufstellplan(planer, titel):
         for k in b.spanner:
             (x1_, y1_), (x2_, y2_) = (q(k[n]).split(",") for n in ("kontakt", "fuss"))
             s.append(f'<line x1="{x1_}" y1="{y1_}" x2="{x2_}" y2="{y2_}" class="spanner"/><circle cx="{x1_}" cy="{y1_}" r="6" class="druck"/>')
+            if k["drehung"][0]:
+                s.append(f'<text x="{x2_}" y="{y2_}" class="drehung">{"↻" if k["drehung"][0] > 0 else "↺"}</text>')
     for b in gut:
         x, y = q(b.saeule_mitte).split(",")
         s.append(f'<text x="{x}" y="{float(y) + 7:.1f}" class="nr">B{b.nr:02d}</text>')
@@ -120,7 +122,7 @@ def aufstellplan(planer, titel):
     n = sum(len(b.spanner) for b in gut)
     wahl = "" if not n else (
         f"<h2>Spanner einsetzen</h2><p>Du brauchst {n} Wechselhalter mit Spanner. Sie passen in jede Vorrichtung, der Satz wird nur einmal gebaut. "
-        f"Baugruppe einlegen. Spanner öffnen, Halter mit dem Hebel längs zum Rohr von oben einstecken, eine Vierteldrehung im Uhrzeigersinn bis zum Anschlag, dann spannen.</p>"
+        f"Baugruppe einlegen. Spanner öffnen, Halter mit dem Hebel längs zum Rohr von oben einstecken, eine Vierteldrehung bis zum Anschlag, dann spannen. Drehrichtung wie im Plan: ↻ rechts herum, ↺ links herum. Falsch herum lässt er sich nicht drehen.</p>"
         f"<p>Einmalig je Halter: Spanner auf die Platte stellen, Distanzplatte zwischen die beiden Fußbleche schieben, mit 2 Innensechskantschrauben M5 × 25 "
         f"verschrauben: Köpfe versenkt in der Wand, Scheiben und Sicherungsmuttern auf der freien Seite. Druckstück so einstellen, dass es das Teil nur leicht hält.</p>" if wechsel(e) else
         f"<h2>Schnellspanner anschrauben</h2><p>Je Spanner: 2 Schrauben M5 × 40 mit Scheiben und Muttern, 1 gedruckte Distanzplatte. "
@@ -130,7 +132,7 @@ def aufstellplan(planer, titel):
     return f"""<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Aufstellplan {html.escape(titel)}</title><style>
 @page{{size:A4 landscape;margin:12mm}}body{{font:14px/1.4 "Segoe UI",sans-serif;color:#17262b;max-width:1200px;margin:20px auto;padding:0 16px}}
 h1{{margin:0;font-size:22px}}svg{{width:100%;max-height:150mm;border:1px solid #9fadb2;margin:12px 0}}.fuss{{fill:#cfe3ea;stroke:#3b7288;stroke-width:1.5}}.saeule{{fill:#7fb2c6}}
-.tisch{{fill:#f3f6f7;stroke:#17262b;stroke-width:3}}.mensch{{font:bold 20px sans-serif;text-anchor:middle;fill:#a35c00}}.loch{{fill:#a9b3b6}}.bolzen{{fill:#d9860a}}.rohr{{fill:none;stroke:#17262b;opacity:.45}}.spanner{{stroke:#2e8b57;stroke-width:9;stroke-linecap:round}}.druck{{fill:#fff;stroke:#2e8b57;stroke-width:3}}.naht{{fill:none;stroke:#d0342c;stroke-width:3}}
+.tisch{{fill:#f3f6f7;stroke:#17262b;stroke-width:3}}.mensch{{font:bold 20px sans-serif;text-anchor:middle;fill:#a35c00}}.loch{{fill:#a9b3b6}}.bolzen{{fill:#d9860a}}.rohr{{fill:none;stroke:#17262b;opacity:.45}}.spanner{{stroke:#2e8b57;stroke-width:9;stroke-linecap:round}}.drehung{{font:bold 34px sans-serif;text-anchor:middle;dominant-baseline:central;fill:#17262b;stroke:#fff;stroke-width:5;paint-order:stroke}}.druck{{fill:#fff;stroke:#2e8b57;stroke-width:3}}.naht{{fill:none;stroke:#d0342c;stroke-width:3}}
 .nr{{font:bold 21px sans-serif;text-anchor:middle;paint-order:stroke;stroke:#fff;stroke-width:5px}}.achse{{font:15px sans-serif;text-anchor:middle;fill:#52656b}}
 table{{border-collapse:collapse;width:100%}}th,td{{border:1px solid #c5ced1;padding:5px 8px;text-align:left}}tr{{break-inside:avoid}}</style></head><body>
 <h1>Aufstellplan {html.escape(titel)}</h1><p>{date.today():%d.%m.%Y} · Spiel {str(e.spiel).replace('.', ',')} mm rundum · Buchstabe = Reihe über die Tischbreite, Zahl = Loch entlang der Tischlänge, gezählt ab der Tischecke A1. Orange = Bolzen, rot = Naht, grün = Schnellspanner. Insgesamt {sum(len(b.spanner) for b in gut)} Schnellspanner.</p>

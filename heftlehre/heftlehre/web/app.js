@@ -645,7 +645,7 @@ function wechsleSpanner() {
   if (typ) for (const [k, w] of Object.entries(typ)) if (k !== 'text') $(k).value = w;
   const wechsel = $('sp_wechsel').value === '1';
   if ($('sp_seitlich').value === '1' && typ) typ.text = wechsel
-    ? 'Der Spanner sitzt auf einem gedruckten Halter. Baugruppe einlegen, Halter von oben einstecken, Vierteldrehung im Uhrzeigersinn bis zum Anschlag, spannen. Die Halter passen in alle Vorrichtungen.'
+    ? 'Der Spanner sitzt auf einem gedruckten Halter. Baugruppe einlegen, Halter von oben einstecken, Vierteldrehung bis zum Anschlag, spannen. Die Drehrichtung steht im Aufstellplan. Die Halter passen in alle Vorrichtungen.'
     : 'Wird mit 2 Schrauben M5 × 40 seitlich an eine gedruckte Wand geschraubt. Dazwischen kommt je Spanner eine gedruckte Distanzplatte.';
   $('spText').textContent = typ?.text ?? 'Bitte alle Maße am vorhandenen Spanner nachmessen.';
   $('spMasse').hidden = !!typ;

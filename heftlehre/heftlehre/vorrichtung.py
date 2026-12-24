@@ -96,7 +96,7 @@ class Block:
     loecher: list = None           # [(Spalte, Reihe), ...]
     wunsch: set = None             # Löcher, die möglichst beibehalten werden
     seite: int = 0                 # Schnellspanner: 0 keiner, +1/-1 Seite quer zum Rohr
-    wandseite: int = 1          # Fester Halter: Seite der Wand links oder rechts vom Spanner
+    wandseite: int = 1          # Fester Halter: Seite der Wand. Wechselhalter: 1 rechts herum, -1 links herum drehen
     kontakt: float = 0.0           # Höhe, auf der das Druckstück aufsetzt
     profil: np.ndarray = None      # Formteil: Nest-Querschnitt (quer, Höhe)
     zug: list = None               # Rippe im Negativ: Folge von Abschnitten
@@ -153,7 +153,7 @@ class Block:
     def schwenkraum(self, e):
         """Offener Spanner bei der Vierteldrehung: Hebel erst längs zum Rohr, am Ende vom Rohr weg."""
         u = (self.quer * self.seite)[:2]
-        v, weit = np.array([-u[1], u[0]]), e.sp_laengs / 2 + 12 + e.sp_griff
+        v, weit = np.array([-u[1], u[0]]) * self.wandseite, e.sp_laengs / 2 + 12 + e.sp_griff
         m = self.saeule_mitte[:2] + u * halter_mitte(e)
         hebel = [m + weit * (math.cos(w) * u + math.sin(w) * v) for w in np.linspace(0, math.pi / 2, 7)]
         return huelle(np.vstack([self.kreis_um_halter(e, 40), hebel, [m + weit * u - 14 * v, m + weit * v - 14 * u]]))
@@ -320,15 +320,16 @@ class Planer:
         return np.array([self.e.rand + i * self.e.raster, self.e.rand + j * self.e.raster])
 
     def _im_grundriss(self, poly, luft):
-        """Welche Rohrproben ragen in ein Rechteck? Der Radius zählt nur quer zum Rohr."""
-        m = poly.mean(0)
-        a, q = (poly[1] - poly[0]) / 2, (poly[2] - poly[1]) / 2
-        drin = np.ones(len(self.pp), bool)
-        for k in (a, q):
-            l = np.hypot(*k)
-            k = k / l
-            weit = self.pr * np.sqrt(np.maximum(0, 1 - (self.pd[:, :2] @ k) ** 2)) + luft
-            drin &= np.abs((self.pp[:, :2] - m) @ k) < l + weit
+        """Welche Rohrproben ragen in einen konvexen Umriss? Der Radius zählt nur quer zum Rohr."""
+        lo, hi = poly.min(0) - luft, poly.max(0) + luft
+        r = self.pr[:, None]
+        nahe = np.flatnonzero(((self.pp[:, :2] + r > lo) & (self.pp[:, :2] - r < hi)).all(1))
+        kanten = np.roll(poly, -1, axis=0) - poly
+        n = np.c_[-kanten[:, 1], kanten[:, 0]] / np.hypot(*kanten.T)[:, None]
+        lage, rand = self.pp[nahe, :2] @ n.T, poly @ n.T
+        weit = self.pr[nahe, None] * np.sqrt(np.maximum(0, 1 - (self.pd[nahe, :2] @ n.T) ** 2)) + luft
+        drin = np.zeros(len(self.pp), bool)
+        drin[nahe] = ((lage > rand.min(0) - weit) & (lage < rand.max(0) + weit)).all(1)
         return drin
 
     def _saeule_frei(self, b, eigen=None, ohne=(), luft=3):
@@ -390,7 +391,7 @@ class Planer:
             if lo[2] < b.kontakt + e.sp_luft and ((hi[2] > tiefe and ueberlappt(unten, k, 0)) or (hi[2] > hebel and ueberlappt(oben, k, 0))):
                 return False
         for a in self.bloecke:
-            if a.fehler or a.d is None:
+            if a is b or a.fehler or a.d is None:
                 continue
             if (a.oben > tiefe and ueberlappt(unten, a.saeule())) or (a.oben > hebel and ueberlappt(oben, a.saeule())):
                 return False
@@ -411,11 +412,23 @@ class Planer:
 
     def _griffe_frei(self, b):
         """Der neue Block steht keinem schon gesetzten Spanner im Weg."""
-        return not any(a.seite and not a.fehler and (
-            (b.oben > a.kontakt + 2 and ueberlappt(a.luftraum(self.e), b.saeule()))
-            or (b.oben > a.konsole_oben(self.e) and ueberlappt(a.konsole(self.e), b.saeule(), 2))
-            or (wechsel(self.e) and ((b.oben > a.fassung_unten(self.e) and ueberlappt(a.drehraum(self.e), b.saeule()))
-                                      or (b.oben > a.kontakt + 2 and ueberlappt(a.schwenkraum(self.e), b.saeule()))))) for a in self.bloecke)
+        e, saeule = self.e, b.saeule()
+        for a in self.bloecke:
+            if not a.seite or a.fehler:
+                continue
+            if (b.oben > a.kontakt + 2 and ueberlappt(a.luftraum(e), saeule)) or (b.oben > a.konsole_oben(e) and ueberlappt(a.konsole(e), saeule, 2)):
+                return False
+            if not wechsel(e):
+                continue
+            if b.oben > a.fassung_unten(e) and ueberlappt(a.drehraum(e), saeule):
+                return False
+            if b.oben > a.kontakt + 2 and ueberlappt(a.schwenkraum(e), saeule):
+                # Der Nachbar kann vielleicht andersherum drehen; seine Konsole bleibt dabei gleich
+                a.wandseite = -a.wandseite
+                if ueberlappt(a.schwenkraum(e), saeule) or not self._drehen_frei(a):
+                    a.wandseite = -a.wandseite
+                    return False
+        return True
 
     def _stelle(self, b, spanner, seite=0):
         """Block verankern. Mit Spanner werden beide Seiten versucht."""
@@ -424,7 +437,7 @@ class Planer:
             return
         erste = seite or (-1 if b.quer[:2] @ self.kante < -0.3 else 1)
         for b.seite in ((erste,) if self.nur_seite else (erste, -erste)) if spanner else (0,):
-            for b.wandseite in (1, -1) if b.seite and self.e.sp_seitlich and not wechsel(self.e) else (1,):
+            for b.wandseite in (1, -1) if b.seite and self.e.sp_seitlich else (1,):
                 if (not b.seite or self._spanner_frei(b)) and (self.ohne_fuss or self._befestige(b)):
                     return
         # Die gewünschte Seite bleibt stehen, damit die Oberfläche die Wahl weiter anzeigt
@@ -876,7 +889,7 @@ def _spanner(b, e):
     achse = b.saeule_mitte
     richtung = b.quer * b.seite
     return {"kontakt": [*achse[:2], b.kontakt], "fuss": [*(achse + richtung * (e.sp_weite + e.sp_laengs / 2))[:2], b.kontakt - e.sp_hoehe],
-            "richtung": richtung[:2].tolist()}
+            "richtung": richtung[:2].tolist(), "drehung": [b.wandseite if wechsel(e) else 0]}
 
 
 def _saeulen(b, e):
@@ -884,7 +897,7 @@ def _saeulen(b, e):
     if b.seite:
         form.append(_prisma([(x, y, 0) for x, y in b.konsole(e)], HOCH * b.konsole_oben(e)))
         if wechsel(e):
-            form.append(_nocke(e, _ort(b, e)))
+            form.append(_nocke(e, _ort(b, e), b.wandseite))
         elif e.sp_seitlich:
             form.append(_prisma([(x, y, 0) for x, y in b.wand(e)], HOCH * (b.konsole_oben(e) + e.sp_wand)))
     return form
@@ -957,8 +970,10 @@ def _sektor(ort, m, innen, aussen, von, bis, z):
     return _prisma([ort(m + x, y, z[0]) for x, y in ecken], ort(0, 0, z[1]) - ort(0, 0, z[0]))
 
 
-def _nocke(e, ort):
-    return _sektor(ort, halter_mitte(e), NOCKE_INNEN, HALTER + 7.5, -NOCKE_WINKEL, NOCKE_WINKEL, (-1, PLATTE - 0.5))
+def _nocke(e, ort, richtung=1):
+    """Anschlag für die Vierteldrehung: rechts herum auf der Seite vom Rohr weg, links herum auf der Rohrseite."""
+    w, aussen = (0, HALTER + 7.5) if richtung > 0 else (180, HALTER)
+    return _sektor(ort, halter_mitte(e), NOCKE_INNEN, aussen, w - NOCKE_WINKEL, w + NOCKE_WINKEL, (-1, PLATTE - 0.5))
 
 
 def _fassung(e, ort):
@@ -983,8 +998,8 @@ def wechselhalter(e, ort=None):
     ab = [_zylinder(ort(e.sp_weite + i, innen - 1, PLATTE + e.sp_lochhoehe), achse, e.sp_loch / 2, halb - innen + 2) for i in sorted({0, e.sp_laengs})]
     # Köpfe versenkt, sonst streifen sie beim Drehen am Block (M5: Kopf 8,5 × 5 mm)
     ab += [_zylinder(ort(e.sp_weite + i, halb - KOPF, PLATTE + e.sp_lochhoehe), achse, e.sp_loch / 2 + 1.75, KOPF + 1) for i in sorted({0, e.sp_laengs})]
-    # Freistich für die Nocke: vom Einstecken (-90 Grad) bis zum Anschlag
-    ab.append(_sektor(ort, m, NOCKE_INNEN - LUFT, HALTER + 3, -100, NOCKE_WINKEL + 0.5, (-0.5, PLATTE + 0.01)))
+    # Freistich für die Nocken beider Drehrichtungen; die Anschläge liegen links und rechts unter der Wand
+    ab.append(_sektor(ort, m, NOCKE_INNEN - LUFT, HALTER + 3, -180 - NOCKE_WINKEL - 0.5, NOCKE_WINKEL + 0.5, (-0.5, PLATTE + 0.01)))
     return _aufraeumen(_schneide(form, ab))
 
 
