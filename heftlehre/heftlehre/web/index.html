@@ -12,76 +12,112 @@
     <h1>Heftlehre</h1>
     <p>Läuft nur auf diesem Rechner</p>
   </header>
-  <label class="datei" id="ablage">STEP-Datei öffnen
-    <input type="file" id="datei" accept=".step,.stp">
-  </label>
-  <p id="status" role="status">Datei auswählen oder ins Fenster ziehen.</p>
-  <ul id="hinweise" class="hinweise"></ul>
+  <section>
+    <h2><b>1</b> Baugruppe laden</h2>
+    <label class="datei" id="ablage">STEP-Datei öffnen
+      <input type="file" id="datei" accept=".step,.stp">
+    </label>
+    <p id="status" role="status">Datei auswählen oder ins Fenster ziehen.</p>
+    <ul id="hinweise" class="hinweise"></ul>
+  </section>
   <div id="ergebnis" hidden>
     <section>
-      <h2>Lage auf dem Tisch</h2>
-      <div class="reihe">
-        <button data-dreh="x">um X 90°</button><button data-dreh="y">um Y 90°</button><button data-dreh="z">um Z 90°</button>
-      </div>
-      <div class="felder">
-        <label>X (mm)<input type="number" id="lageX" step="50"></label>
-        <label>Y (mm)<input type="number" id="lageY" step="50"></label>
-        <label>Abstand zum Tisch<input type="number" id="hoehe" step="5" min="0" value="60"></label>
-      </div>
-      <button id="vorschlag">Vorschlag wiederherstellen</button>
-      <p id="masse"></p>
+      <h2><b>2</b> Erkannte Teile prüfen</h2>
+      <p class="klein">Stimmt etwas nicht, zeigt das Programm es hier. Teile, die erst nach dem Heften festgezogen werden (Überwurfmuttern), als „lose“ markieren.</p>
+      <details><summary id="titelRohre"></summary><ul id="rohre" class="liste"></ul></details>
+      <details><summary id="titelFormteile"></summary><ul id="formteile" class="liste"></ul></details>
+      <details><summary id="titelStoesse"></summary><ul id="stoesse" class="liste"></ul></details>
     </section>
     <section>
-      <h2>Vorrichtung</h2>
+      <h2><b>3</b> Platz auf dem Tisch</h2>
+      <p class="klein">Wo steht der Schweißer? Die Baugruppe rückt an diese Kante, Spannergriffe zeigen möglichst dorthin.</p>
+      <div class="felder">
+        <label>Arbeitskante<select id="kante">
+          <option value="vorn">Lange Kante vorn</option>
+          <option value="hinten">Lange Kante hinten</option>
+          <option value="links">Kurze Kante links</option>
+          <option value="rechts">Kurze Kante rechts</option>
+        </select></label>
+        <label>Platz an der Kante<select id="platz">
+          <option value="0">an der linken Ecke</option>
+          <option value="0.5">in der Mitte</option>
+          <option value="1">an der rechten Ecke</option>
+        </select></label>
+        <label>Abstand zur Kante (mm)<input type="number" id="randabstand" value="100" min="0" max="2000" step="25"></label>
+        <label>Höhe über dem Tisch (mm)<input type="number" id="hoehe" step="5" min="0" value="60"></label>
+      </div>
+      <p id="masse"></p>
+      <details>
+        <summary>Baugruppe drehen oder genau verschieben</summary>
+        <div class="reihe">
+          <button data-dreh="z">Auf dem Tisch drehen</button><button data-dreh="x">Nach hinten kippen</button><button data-dreh="y">Zur Seite kippen</button>
+        </div>
+        <div class="felder">
+          <label>X ab linker Kante (mm)<input type="number" id="lageX" step="50"></label>
+          <label>Y ab vorderer Kante (mm)<input type="number" id="lageY" step="50"></label>
+        </div>
+        <button id="vorschlag">Zurück zum Vorschlag</button>
+      </details>
+    </section>
+    <section>
+      <h2><b>4</b> Vorrichtung berechnen</h2>
+      <fieldset id="bauart">
+        <legend>Welche Art von Vorrichtung?</legend>
+        <label><input type="radio" name="bauart" value="auto" checked>
+          <span><b>Automatisch</b> Bis 60 × 60 cm geschlossene Form, darüber einzelne Blöcke.</span></label>
+        <label><input type="radio" name="bauart" value="bloecke">
+          <svg viewBox="0 0 80 44" aria-hidden="true"><path class="platte" d="M4 34h18v6H4zM31 34h18v6H31zM58 34h18v6H58z"/><path class="stuetze" d="M8 18h10v16H8zM35 18h10v16H35zM62 18h10v16H62z"/><path class="rohr" d="M2 17h76"/></svg>
+          <span><b>Einzelne Blöcke</b> Mehrere kleine Drucke, jeder wird für sich auf den Tisch geschraubt. Für große Baugruppen. Blöcke lassen sich nachträglich verschieben.</span></label>
+        <label><input type="radio" name="bauart" value="negativ">
+          <svg viewBox="0 0 80 44" aria-hidden="true"><path class="platte" d="M2 34h76v6H2z"/><path class="stuetze" d="M6 18h27v16H6zM47 18h27v16H47z"/><path class="rohr" d="M2 17h76"/></svg>
+          <span><b>Geschlossene Form</b> Eine Platte, in der die Rohre fast auf ganzer Länge liegen. Für kleine Baugruppen. Schnell aufgebaut, braucht aber mehr Material.</span></label>
+      </fieldset>
+      <label class="haken"><input type="checkbox" id="spanner" checked> Halter für Schnellspanner mitdrucken</label>
       <div class="felder">
         <label>Artikelnummer<input id="artikel" maxlength="16" autocomplete="off"></label>
         <label>Revision<input id="revision" maxlength="16" autocomplete="off"></label>
-        <label class="breit">Bauart<select id="bauart">
-          <option value="auto">Automatisch (klein: Negativ, groß: Blöcke)</option>
-          <option value="bloecke">Einzelne Blöcke</option>
-          <option value="negativ">Geschlossenes Negativ</option>
-        </select></label>
-        <label class="breit haken"><input type="checkbox" id="spanner" checked> Halter für Schnellspanner einplanen</label>
-        <label>Spiel rundum (mm)<input type="number" id="spiel" value="0.5" min="0.05" max="3" step="0.05"></label>
-        <label>Spiel am Anschlag (mm)<input type="number" id="spiel_anschlag" value="0.5" min="0" max="5" step="0.05"></label>
       </div>
+      <p class="klein">Beides wird in jeden Druck eingeprägt.</p>
       <details>
-        <summary>Weitere Maße</summary>
-        <div class="felder">
-          <label>Freiraum zur Naht<input type="number" id="freiraum" value="35" min="5" max="200"></label>
-          <label>Formnest bis Naht<input type="number" id="form_abstand" value="10" min="3" max="50"></label>
-          <label>Größte Stützweite<input type="number" id="stuetzweite" value="600" min="100" max="3000" step="50"></label>
-          <label>Blocklänge am Rohr<input type="number" id="blocklaenge" value="50" min="20" max="150"></label>
-          <label>Dicke Fußplatte<input type="number" id="fuss" value="12" min="4" max="60"></label>
-          <label>Bolzenloch Ø<input type="number" id="bolzenloch" value="16.4" min="5" max="40" step="0.1"></label>
-          <label>Platz für Bolzenkopf Ø<input type="number" id="bolzenkopf" value="36" min="10" max="80"></label>
+        <summary>Maße ändern (mit Erklärung)</summary>
+        <div class="masse">
+          <label>Spiel rundum<input type="number" id="spiel" value="0.5" min="0.05" max="3" step="0.05"><small>Luft zwischen Rohr und Form. Größer: Rohr geht leichter hinein, sitzt aber ungenauer.</small></label>
+          <label>Spiel am Anschlag<input type="number" id="spiel_anschlag" value="0.5" min="0" max="5" step="0.05"><small>Luft zwischen Rohrende und Anschlag. Bestimmt, wie genau die Länge stimmt.</small></label>
+          <label>Freiraum zur Naht<input type="number" id="freiraum" value="35" min="5" max="200"><small>So weit bleiben Blöcke von jeder Naht weg. Platz für den Brenner und Schutz vor Hitze.</small></label>
+          <label>Formteil: Abstand zur Naht<input type="number" id="form_abstand" value="10" min="3" max="50"><small>Dasselbe unter T-Stücken und Ventilen. Dort ist weniger Platz, deshalb kleiner.</small></label>
+          <label>Größter Abstand der Auflagen<input type="number" id="stuetzweite" value="600" min="100" max="3000" step="50"><small>Liegt ein Rohr weiter frei, kommt ein Block dazwischen. Kleiner: Rohr hängt weniger durch.</small></label>
+          <label>Auflagelänge am Rohr<input type="number" id="blocklaenge" value="50" min="20" max="150"><small>So lang liegt das Rohr in einem Block.</small></label>
+          <label>Dicke der Fußplatte<input type="number" id="fuss" value="12" min="4" max="60"><small>Muss zum Klemmbereich der Tischbolzen passen.</small></label>
+          <label>Loch für Tischbolzen Ø<input type="number" id="bolzenloch" value="16.4" min="5" max="40" step="0.1"><small>D16-Bolzen plus etwas Luft.</small></label>
+          <label>Platz um den Bolzen Ø<input type="number" id="bolzenkopf" value="36" min="10" max="80"><small>Damit Bolzenkopf und Hand neben den Block passen.</small></label>
         </div>
       </details>
       <details>
-        <summary>Maße des Schnellspanners</summary>
-        <p class="klein">Vorgaben sind Richtwerte für einen kleinen Waagerechtspanner. Bitte am vorhandenen Spanner nachmessen.</p>
-        <div class="felder">
-          <label>Lochabstand in Armrichtung<input type="number" id="sp_laengs" value="14" min="0" max="100" step="0.1"></label>
-          <label>Lochabstand quer<input type="number" id="sp_quer" value="19" min="0" max="100" step="0.1"></label>
-          <label>Schraubloch Ø<input type="number" id="sp_loch" value="4.2" min="1" max="12" step="0.1"></label>
-          <label>Druckstück bis vorderes Loch<input type="number" id="sp_weite" value="42" min="15" max="200"></label>
-          <label>Druckstück über Spannerfuß<input type="number" id="sp_hoehe" value="19" min="0" max="120"></label>
-          <label>Platz für Griff dahinter<input type="number" id="sp_griff" value="60" min="0" max="300"></label>
+        <summary>Maße eures Schnellspanners</summary>
+        <p class="klein">Das sind Richtwerte für einen kleinen Waagerechtspanner. Bitte am vorhandenen Spanner nachmessen.</p>
+        <div class="masse">
+          <label>Löcher: Abstand längs<input type="number" id="sp_laengs" value="14" min="0" max="100" step="0.1"><small>Mitte zu Mitte, in Richtung des Spannarms.</small></label>
+          <label>Löcher: Abstand quer<input type="number" id="sp_quer" value="19" min="0" max="100" step="0.1"><small>Mitte zu Mitte, quer zum Spannarm.</small></label>
+          <label>Schraubloch Ø<input type="number" id="sp_loch" value="4.2" min="1" max="12" step="0.1"><small>Kernloch im Druck, passend zu Schraube oder Gewindeeinsatz.</small></label>
+          <label>Ausladung<input type="number" id="sp_weite" value="42" min="15" max="200"><small>Von der Mitte des Druckstücks bis zum vorderen Loch.</small></label>
+          <label>Höhe des Druckstücks<input type="number" id="sp_hoehe" value="19" min="0" max="120"><small>Im gespannten Zustand, über der Unterseite des Spannerfußes.</small></label>
+          <label>Platz für den Griff<input type="number" id="sp_griff" value="60" min="0" max="300"><small>So weit ragt der Griff gespannt nach hinten heraus.</small></label>
         </div>
       </details>
-      <button id="planen" class="haupt">Vorrichtung vorschlagen</button>
+      <button id="planen" class="haupt">Vorrichtung berechnen</button>
       <p id="planStatus" role="status"></p>
       <ul id="planHinweise" class="hinweise"></ul>
-      <div id="vorrichtung" hidden>
-        <ul id="bloecke" class="liste"></ul>
+    </section>
+    <section id="vorrichtung" hidden>
+      <h2><b>5</b> Prüfen und speichern</h2>
+      <button id="export" class="haupt">Druckdateien und Aufstellplan speichern</button>
+      <p class="klein" id="blockHilfe">Zum Ändern einen Block in der Liste oder in der 3D-Ansicht anklicken.</p>
+      <ul id="bloecke" class="liste"></ul>
+      <div id="ergaenzen">
         <button id="neu">Auflage auf gewähltem Rohr ergänzen</button>
         <div id="fehlende"></div>
-        <button id="export" class="haupt">Druckdateien und Aufstellplan speichern</button>
       </div>
     </section>
-    <section><h2 id="titelRohre"></h2><ul id="rohre" class="liste"></ul></section>
-    <section><h2 id="titelStoesse"></h2><ul id="stoesse" class="liste"></ul></section>
-    <section><h2 id="titelFormteile"></h2><ul id="formteile" class="liste"></ul></section>
   </div>
   <details>
     <summary>Tisch einstellen</summary>
@@ -95,16 +131,23 @@
   </details>
 </aside>
 <main id="ansicht">
-  <nav>
-    <button data-blick="schraeg">Schräg</button><button data-blick="oben">Oben</button>
-    <button data-blick="vorn">Vorn</button><button data-blick="tisch">Ganzer Tisch</button>
+  <nav aria-label="Blickrichtung">
+    <button data-blick="schraeg">Schräg</button><button data-blick="oben">Oben</button><button data-blick="vorn">Vorn</button>
+    <button data-blick="hinten">Hinten</button><button data-blick="links">Links</button><button data-blick="rechts">Rechts</button>
+    <button data-blick="unten">Unten</button><button data-blick="tisch">Ganzer Tisch</button>
   </nav>
   <div id="anzeige" hidden>
     <label><input type="checkbox" id="zeigeRohre" checked> Baugruppe</label>
-    <label><input type="checkbox" id="zeigeBloecke" checked> Blöcke</label>
-    <label id="spannerSchalter"><input type="checkbox" id="zeigeSpanner" checked> Spanner</label>
+    <label><input type="checkbox" id="zeigeBloecke" checked> Vorrichtung</label>
+    <label><input type="checkbox" id="zeigeSpanner" checked> Spanner</label>
     <label>Baugruppe anheben <input type="range" id="heben" min="0" max="400" value="0"></label>
   </div>
+  <div id="rechnet" role="status" hidden>
+    <b>Vorrichtung wird berechnet</b>
+    <span id="schritt"></span>
+    <button id="abbrechen">Abbrechen</button>
+  </div>
+  <p id="maus"><b>Ziehen links oder mittlere Taste</b> drehen <b>Ziehen rechts</b> verschieben <b>Mausrad</b> zoomen <b>Doppelklick</b> heranholen</p>
   <output id="loch" hidden></output>
 </main>
 <script type="module" src="app.js"></script>

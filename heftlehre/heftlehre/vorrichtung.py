@@ -17,6 +17,7 @@ from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolyg
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakePrism
 from OCP.BRep import BRep_Builder
+from OCP.collections import List_TopoDS_Shape
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
@@ -189,6 +190,8 @@ def loch_name(spalte, reihe):
 # ---------- Planung ----------
 
 class Planer:
+    melde = staticmethod(lambda text: None)   # Fortschritt; wirft Abbruch, wenn der Anwender abbricht
+    kante = np.zeros(2)            # Richtung zum Bediener, dorthin zeigen die Spannergriffe
     nur_seite = False              # Spannerseite von Hand gewählt, nicht ausweichen
     ohne_fuss = False              # im Negativ tragen alle Bausteine eine gemeinsame Platte
 
@@ -304,7 +307,7 @@ class Planer:
         if not self._griffe_frei(b):
             b.fehler = "Ein Schnellspanner ist im Weg."
             return
-        erste = seite or 1
+        erste = seite or (-1 if b.quer[:2] @ self.kante < -0.3 else 1)
         for b.seite in ((erste,) if self.nur_seite else (erste, -erste)) if spanner else (0,):
             if (not b.seite or self._spanner_frei(b)) and (self.ohne_fuss or self._befestige(b)):
                 return
@@ -592,6 +595,7 @@ class Planer:
         bester = None
         for folge in ("fka", "kaf", "akf"):
             self.bloecke, self.hinweise = [], []
+            self.melde("Suche Plätze für Auflagen und Spanner")
             self._plane(spanner, folge)
             note = self._note(spanner)
             if bester is None or note < bester[0]:
@@ -641,6 +645,7 @@ class Planer:
                     break
 
     def _enden(self, t, gesetzt):
+        self.melde("Suche Plätze für Auflagen und Spanner")
         for wunsch in (0.0, t.laenge):
             # Erst nahe am Ende mit Spanner, sonst lieber eine gute Lage ohne
             if not (self.spanner and self._suche(t, wunsch, 0, t.laenge, gesetzt, 200, spanner=True)):
@@ -697,6 +702,7 @@ class Planer:
             if k in speicher:
                 b.form, b.fehler = speicher[k]
             else:
+                self.melde(f"Baue Block {nr} von {len(self.bloecke)}")
                 b.form = _baue_block(b, self.e, [f"B{nr:02d}", *zeilen], self._loch)
                 neu[k] = b
         self._pruefe(list(neu.values()))
@@ -709,7 +715,8 @@ class Planer:
 
     def _pruefe(self, bloecke):
         """Unabhängige Gegenprobe mit den echten CAD-Körpern: sitzt und lässt sich ausheben."""
-        for t in self.fest:
+        for n, t in enumerate(self.fest, 1):
+            self.melde(f"Prüfe Sitz und Herausheben, Teil {n} von {len(self.fest)}")
             lo, hi = self.punkte[t.nr].min(0) - 1, self.punkte[t.nr].max(0) + 1
             nahe = [b for b in bloecke if (b.fuss.min(0) < hi[:2]).all() and (b.fuss.max(0) > lo[:2]).all() and b.oben > lo[2]]
             for hub in (0, 3, 12, 40) if nahe else ():
@@ -794,16 +801,28 @@ def _mulde(b):
     return [_zylinder(tief - q, b.quer, g, b.breite + 10), _prisma([tief - q - l, tief + q - l, tief + q + l, tief - q + l], HOCH * b.oben)]
 
 
-def _verbinde(form, weitere):
+def _rechne(art, form, weitere):
+    """Alle Werkzeuge in einem Durchgang: deutlich schneller als eines nach dem anderen."""
+    if not weitere:
+        return form
+    links, rechts = List_TopoDS_Shape(), List_TopoDS_Shape()
+    links.Append(form)
     for w in weitere:
-        form = BRepAlgoAPI_Fuse(form, w).Shape()
-    return form
+        rechts.Append(w)
+    rechnung = art()
+    rechnung.SetArguments(links)
+    rechnung.SetTools(rechts)
+    rechnung.SetRunParallel(True)
+    rechnung.Build()
+    return rechnung.Shape()
+
+
+def _verbinde(form, weitere):
+    return _rechne(BRepAlgoAPI_Fuse, form, weitere)
 
 
 def _schneide(form, abzug):
-    for w in abzug:
-        form = BRepAlgoAPI_Cut(form, w).Shape()
-    return form
+    return _rechne(BRepAlgoAPI_Cut, form, abzug)
 
 
 def _aufraeumen(form):

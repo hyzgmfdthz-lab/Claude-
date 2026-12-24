@@ -18,9 +18,10 @@ Vorrichtung nachmessen.
 ## Ablauf
 
 1. STEP-Datei öffnen und die erkannten Rohre und Stoßstellen kontrollieren.
-2. Lage auf dem Tisch prüfen. Überwurfmuttern und Druckschrauben als „loses Teil“ markieren.
+2. Überwurfmuttern und Druckschrauben als „loses Teil“ markieren. Arbeitskante wählen: Die Baugruppe
+   rückt mit 100 mm Abstand an diese Kante, vorgegeben ist die lange Kante ab der linken Ecke.
 3. Artikelnummer, Revision und Spiel eintragen, Bauart und Schnellspanner wählen,
-   dann „Vorrichtung vorschlagen“.
+   dann „Vorrichtung berechnen“. Die Berechnung lässt sich abbrechen.
 4. Blöcke bei Bedarf verschieben, löschen oder ergänzen. Mit „Baugruppe anheben“ den Aufbau ansehen.
 5. „Druckdateien und Aufstellplan speichern“. Die ZIP-Datei enthält `Druck/*.3mf` für den Slicer,
    `STEP/*.step` zum Nacharbeiten im CAD und `Aufstellplan.html` zum Drucken.
@@ -28,16 +29,17 @@ Vorrichtung nachmessen.
 ## Bauarten
 
 - **Einzelne Blöcke** für große Baugruppen. Jeder Block lässt sich verschieben, ergänzen und löschen.
-- **Geschlossenes Negativ** für kleine Baugruppen: Die Rohre liegen auf fast ganzer Länge in Rippen auf
+- **Geschlossene Form** (Negativ) für kleine Baugruppen: Die Rohre liegen auf fast ganzer Länge in Rippen auf
   einer gemeinsamen Platte, Nähte bleiben frei. Ist die Platte größer als der Druckraum, wird sie
   geteilt. Jedes Segment hat eigene Bolzen im Raster. Segmente lassen sich nicht einzeln bearbeiten.
-- „Automatisch“ nimmt das Negativ bis 600 × 600 mm, sofern es sich fehlerfrei bauen lässt.
+- „Automatisch“ nimmt die geschlossene Form bis 600 × 600 mm. Lässt sie sich nicht bauen, zeigt das Programm
+  einzelne Blöcke und nennt den Grund.
 
 ## Schnellspanner
 
 Neben der Aufnahme steht eine Konsole mit vier Schraublöchern (18 mm tief). Der Spannarm reicht quer
 über das Teil und drückt es senkrecht in die Form. Geplant wird je ein Spanner an den Enden jedes
-Rohrs und an jedem Formteil, sofern Konsole, Arm und Griff Platz haben. Fehlt der Platz, steht das in den
+Rohrs und an jedem Formteil, sofern Konsole, Arm und Griff Platz haben. Griffe zeigen bevorzugt zur Arbeitskante. Fehlt der Platz, steht das in den
 Hinweisen. **Die voreingestellten Maße sind Richtwerte.** Vor dem Druck Lochbild, Ausladung und
 Höhe am vorhandenen Spanner messen und unter „Maße des Schnellspanners“ eintragen. Der Platz für den
 Griff ist in Spannstellung gerechnet; der Schwenkweg beim Öffnen wird nicht geprüft.
@@ -86,7 +88,7 @@ STEP-Export aus SolidWorks: als Baugruppe mit Einzelteilen und Volumenkörpern (
 |---|---|---|
 | cadquery-ocp-novtk (Open CASCADE) | CAD-Kern | Apache 2.0 / LGPL 2.1 mit Ausnahme |
 | NumPy | Berechnung | BSD |
-| three.js 0.170 (liegt bei, Importpfad in `OrbitControls.js` angepasst) | 3D-Anzeige | MIT |
+| three.js 0.170 (liegt bei) | 3D-Anzeige | MIT |
 
 ## Grenzen
 

@@ -1,7 +1,9 @@
 """Lokaler Webserver. Lauscht nur auf 127.0.0.1 und baut keine Verbindungen nach außen auf."""
 import argparse
 import base64
+import ctypes
 import json
+import os
 import secrets
 import tempfile
 import threading
@@ -26,11 +28,13 @@ DATEIEN = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/stil.css": ("stil.css", "text/css; charset=utf-8"),
     "/lib/three.module.min.js": ("lib/three.module.min.js", "text/javascript; charset=utf-8"),
-    "/lib/OrbitControls.js": ("lib/OrbitControls.js", "text/javascript; charset=utf-8"),
+    "/ansicht.js": ("ansicht.js", "text/javascript; charset=utf-8"),
 }
 MAX_BYTES = 300 * 1024 * 1024
 SPERRE = threading.Lock()   # der CAD-Kern rechnet immer nur an einer Datei
+ZAEHLER = threading.Lock()
 MODELL = {}                 # zuletzt geladene Baugruppe, nur im Arbeitsspeicher
+KANTEN = {"vorn": (0, -1), "hinten": (0, 1), "links": (-1, 0), "rechts": (1, 0)}
 LOSE_NAMEN = ("mutter", "schraube", "nut_", "screw")
 
 
@@ -47,7 +51,7 @@ def auswerten(pfad):
     netze = [(vernetze(t.form) if t.art == "rohr" else vernetze(t.form, 0.02, 0.1)) for t in teile]
     alle = np.concatenate([p for p, _ in netze])
     MODELL.clear()
-    MODELL.update(id=secrets.token_hex(8), teile=teile, netze=netze, stoesse=stoesse, planer=None, speicher={})
+    MODELL.update(id=secrets.token_hex(8), teile=teile, netze=netze, stoesse=stoesse, planer=None, speicher={}, fertig={})
     return {
         "id": MODELL["id"],
         "teile": [{
@@ -72,17 +76,37 @@ def _modell(daten):
     return MODELL
 
 
-def planen(daten):
+class Abbruch(Exception):
+    """Der Anwender hat abgebrochen oder etwas anderes angefordert."""
+
+
+STAND = {"nr": 0, "text": ""}   # laufende Anfrage und ihr Fortschritt
+
+
+def planen(daten, nr=None):
     m = _modell(daten)
-    m["planer"] = None
+
+    def melde(text):
+        if nr is not None:
+            if STAND["nr"] != nr:
+                raise Abbruch("Abgebrochen.")
+            STAND["text"] = text
+
+    # Dieselbe Anfrage noch einmal, z. B. beim Vergleich der Bauarten: Ergebnis sofort zeigen
+    schluessel = json.dumps({k: v for k, v in daten.items() if k != "anfrage"}, sort_keys=True)
+    if schluessel in m["fertig"]:
+        m["planer"], m["kopf"], antwort = m["fertig"][schluessel]
+        return antwort
     kopf = [saeubern(str(daten.get(k, ""))) for k in ("artikel", "revision")]
     bauart, vorgabe, spanner = daten.get("bauart", "auto"), daten.get("bloecke"), bool(daten.get("spanner", True))
     if len(m["speicher"]) > 400:
         m["speicher"].clear()
 
     def neu(klasse):
-        return klasse(m["teile"], m["netze"], m["stoesse"], daten["matrix"], Einstellung.aus(daten.get("einstellung", {})),
-                      set(daten.get("lose", [])))
+        planer = klasse(m["teile"], m["netze"], m["stoesse"], daten["matrix"], Einstellung.aus(daten.get("einstellung", {})),
+                        set(daten.get("lose", [])))
+        planer.melde, planer.kante = melde, np.array(KANTEN.get(daten.get("kante"), (0, 0)), float)
+        return planer
 
     def fertig(planer):
         if vorgabe is not None:
@@ -99,9 +123,10 @@ def planen(daten):
         groesse = np.ptp(np.concatenate([probe.punkte[t.nr] for t in probe.fest]), axis=0)[:2]
         negativ = bauart == "negativ" or bauart == "auto" and (groesse <= 2 * probe.e.druck_xy).all()
         planer = fertig(neu(Negativ if negativ else Planer))
-        if negativ and bauart == "auto" and any(b.fehler for b in planer.bloecke):
+        if negativ and any(b.fehler for b in planer.bloecke):
+            grund = next(b.fehler for b in planer.bloecke if b.fehler)
             planer = fertig(neu(Planer))
-            planer.hinweise.append("Ein geschlossenes Negativ war hier nicht möglich, deshalb einzelne Blöcke.")
+            planer.hinweise.insert(0, f"Geschlossene Form geht in dieser Lage nicht, deshalb siehst du einzelne Blöcke. Grund: {grund}")
     m["planer"], m["kopf"] = planer, kopf
     bloecke = []
     for b in planer.bloecke:
@@ -114,8 +139,12 @@ def planen(daten):
                         "spannerlage": [{k: _liste(v) for k, v in s.items()} for s in b.spanner],
                         "material": "ASA" if b.nah_an_naht else "PETG", "masse": [round(float(w)) for w in np.ptp(punkte, axis=0)]}
         bloecke.append(eintrag)
-    return {"bloecke": bloecke, "hinweise": planer.hinweise, "negativ": isinstance(planer, Negativ),
+    antwort = {"bloecke": bloecke, "hinweise": planer.hinweise, "negativ": isinstance(planer, Negativ),
             "moeglich": [*planer.moegliche_anschlaege(), *planer.formteile()]}
+    if len(m["fertig"]) >= 8:
+        m["fertig"].pop(next(iter(m["fertig"])))
+    m["fertig"][schluessel] = planer, kopf, antwort
+    return antwort
 
 
 def exportieren(daten):
@@ -156,6 +185,8 @@ class Anfrage(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._lokal():
             return
+        if self.path == "/api/stand":
+            return self._json(200, {"text": STAND["text"]})
         eintrag = DATEIEN.get(self.path)
         if eintrag is None:
             return self._json(404, {"fehler": "Nicht gefunden."})
@@ -166,7 +197,7 @@ class Anfrage(BaseHTTPRequestHandler):
         if not self._lokal():
             return
         # Eigener Header: fremde Webseiten können ihn nicht ohne Freigabe senden.
-        if self.path not in ("/api/laden", "/api/planen", "/api/export") or self.headers.get("X-Heftlehre") != "1":
+        if self.path not in ("/api/laden", "/api/planen", "/api/export", "/api/abbrechen") or self.headers.get("X-Heftlehre") != "1":
             return self._json(403, {"fehler": "Anfrage nicht erlaubt."})
         try:
             laenge = int(self.headers.get("Content-Length", 0))
@@ -175,6 +206,13 @@ class Anfrage(BaseHTTPRequestHandler):
         if not 0 < laenge <= MAX_BYTES:
             return self._json(413, {"fehler": "Datei ist leer oder größer als 300 MB."})
         inhalt = self.rfile.read(laenge)
+        # Laden, Planen und Abbrechen beenden eine noch laufende Berechnung an der nächsten Haltestelle
+        if self.path != "/api/export":
+            with ZAEHLER:
+                STAND["nr"] += 1
+                nr = STAND["nr"]
+        if self.path == "/api/abbrechen":
+            return self._json(200, {})
         try:
             with SPERRE:
                 if self.path == "/api/laden":
@@ -184,12 +222,12 @@ class Anfrage(BaseHTTPRequestHandler):
                         pfad.write_bytes(inhalt)
                         ergebnis = auswerten(pfad)
                 elif self.path == "/api/planen":
-                    ergebnis = planen(json.loads(inhalt))
+                    ergebnis = planen(json.loads(inhalt), nr)
                 else:
                     name, daten = exportieren(json.loads(inhalt))
                     ergebnis = {"name": name, "daten": base64.b64encode(daten).decode()}
             self._json(200, ergebnis)
-        except (LadeFehler, EingabeFehler) as fehler:
+        except (LadeFehler, EingabeFehler, Abbruch) as fehler:
             self._json(422, {"fehler": str(fehler)})
         except Exception:
             traceback.print_exc()
@@ -199,7 +237,19 @@ class Anfrage(BaseHTTPRequestHandler):
         pass
 
 
+def _konsole_vorbereiten():
+    """Windows hält ein Programm an, sobald jemand in sein Fenster klickt (QuickEdit). Das abschalten."""
+    if os.name != "nt":
+        return
+    kernel, modus = ctypes.windll.kernel32, ctypes.c_ulong()
+    kernel.GetStdHandle.restype = ctypes.c_void_p
+    griff = ctypes.c_void_p(kernel.GetStdHandle(-10))
+    if kernel.GetConsoleMode(griff, ctypes.byref(modus)):
+        kernel.SetConsoleMode(griff, (modus.value & ~0x40) | 0x80)
+
+
 def main():
+    _konsole_vorbereiten()
     argumente = argparse.ArgumentParser(description="Heftlehre – lokales Werkzeug für Heftvorrichtungen")
     argumente.add_argument("--port", type=int, default=0, help="fester Port (Standard: freier Port)")
     argumente.add_argument("--kein-browser", action="store_true")

@@ -23,6 +23,8 @@ sys.path[:0] = [str(WURZEL), str(WURZEL / "beispiel")]
 import erzeugen  # noqa: E402
 from heftlehre import server  # noqa: E402
 from heftlehre.erkennung import Abschnitt, analysiere, drehen, verketten  # noqa: E402
+from heftlehre.ausgabe import aufstellplan  # noqa: E402
+from heftlehre.negativ import _kreis  # noqa: E402
 from heftlehre.schrift import saeubern, umrisse  # noqa: E402
 from heftlehre.step_import import lade_step  # noqa: E402
 from heftlehre.vorrichtung import EingabeFehler, _prisma, volumen  # noqa: E402
@@ -101,12 +103,12 @@ class Erkennung(unittest.TestCase):
         self.assertAlmostEqual(abs(lage[2][2]), 1, 3)
 
 
-def plane(name, hoehe=60, **mehr):
+def plane(name, hoehe=60, ort=(1000, 600), **mehr):
     """Baugruppe laden, wie die Oberfläche auf den Tisch legen und planen."""
     d = server.auswerten(WURZEL / "beispiel" / f"erfunden-{name}.step")
     lage = np.array(d["lage"])
     p = np.concatenate([n[0] for n in server.MODELL["netze"]]) @ lage.T
-    matrix = np.c_[lage, np.array([1000, 600, hoehe]) - p.min(0)]
+    matrix = np.c_[lage, np.array([*ort, hoehe]) - p.min(0)]
     lose = [t["nr"] for t in d["teile"] if t["lose"]]
     anfrage = {"id": d["id"], "matrix": matrix.tolist(), "artikel": "Test-0001", "revision": "R01", "lose": lose, "bauart": "bloecke", **mehr}
     return anfrage, server.planen(anfrage), server.MODELL["planer"]
@@ -133,6 +135,7 @@ class Vorrichtung(unittest.TestCase):
         formen = {t.nr: BRepBuilderAPI_Transform(t.form, m, True).Shape() for t in planer.fest}
         abstand = lambda a, b: BRepExtrema_DistShapeShape(a, b).Value()
         for b in planer.bloecke:
+            self.assertGreaterEqual(b.fuss.min(), -10)
             self.assertLessEqual(max(np.ptp(b.fuss, axis=0)), 300.01)
             if b.art == "segment":
                 self.assertAlmostEqual(min(abstand(b.form, f) for f in formen.values()), 0.5, 2, f"{name} B{b.nr}")
@@ -195,6 +198,34 @@ class Vorrichtung(unittest.TestCase):
     def test_automatik_waehlt_bauart(self):
         self.assertTrue(plane("klein_8", bauart="auto")[1]["negativ"])
         self.assertFalse(plane("gross_25", bauart="auto")[1]["negativ"])
+
+    def test_unmoegliche_form_wird_zu_bloecken(self):
+        for name in ("raeumlich", "gross_25"):
+            antwort = plane(name, bauart="negativ")[1]
+            self.assertFalse(antwort["negativ"])
+            self.assertIn("Geschlossene Form geht", antwort["hinweise"][0])
+            self.assertEqual({b["fehler"] for b in antwort["bloecke"]}, {""})
+
+    def test_bogen_mit_beliebigem_zwischenpunkt(self):
+        a, m, b = (100 * np.array([math.cos(w), math.sin(w), 0]) for w in (0, 0.9, 1.5))
+        self.assertAlmostEqual(_kreis({"a": a, "m": m, "b": b})[2], 1.5)
+
+    def test_tischecke_und_griffe_zum_schweisser(self):
+        anfrage, antwort, planer = plane("gross_25", ort=(100, 100), kante="vorn")
+        self.assertEqual({b["fehler"] for b in antwort["bloecke"]}, {""})
+        fuss = np.vstack([b.fuss for b in planer.bloecke])
+        self.assertTrue((fuss.min(0) < 60).all() and (fuss.min(0) > 0).all())
+        zum, weg = (sum(v * k["richtung"][1] < -0.3 for b in planer.bloecke for k in b.spanner) for v in (1, -1))
+        self.assertGreater(zum, weg)
+        self.assertIn("Schweißer steht hier", aufstellplan(planer, "x"))
+
+    def test_abbrechen(self):
+        anfrage, _, _ = plane("klein_8")
+        anfrage["revision"] = "R02"
+        server.STAND["nr"] = 2
+        with self.assertRaises(server.Abbruch):
+            server.planen(anfrage, 1)
+        self.assertTrue(server.planen(anfrage, 2)["bloecke"])
 
     def test_steil_tief_und_naht(self):
         anfrage, _, planer = plane("raeumlich", bloecke=[{"teil": 3, "s": 60}, {"teil": 1, "s": 20}, {"teil": 1, "s": 5000}])

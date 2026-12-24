@@ -1,5 +1,5 @@
 import * as THREE from './lib/three.module.min.js';
-import { OrbitControls } from './lib/OrbitControls.js';
+import { Ansicht } from './ansicht.js';
 
 const $ = (id) => document.getElementById(id);
 const FARBE = { rohr: 0x4d8fb3, formteil: 0x8b9499, wahl: 0xf0a030, auflage: 0x6fa287, formteil_block: 0x4f8f9a, anschlag: 0xb58a4a, segment: 0x6fa287, fehler: 0xc23b31, stumpf: 0xd0342c, einsteck: 0xd0342c, pruefen: 0x7a3fb0 };
@@ -18,13 +18,17 @@ const szene = new THREE.Scene();
 szene.background = new THREE.Color(0xdfe4e6);
 const kamera = new THREE.PerspectiveCamera(35, 1, 5, 60000);
 kamera.up.set(0, 0, 1);
-const steuerung = new OrbitControls(kamera, renderer.domElement);
 const licht = new THREE.DirectionalLight(0xffffff, 2.2);
 licht.position.set(-0.5, -0.8, 1.6);
 szene.add(new THREE.HemisphereLight(0xffffff, 0x8a9599, 1.8), licht);
 
-const zeichne = () => renderer.render(szene, kamera);
-steuerung.addEventListener('change', zeichne);
+// Höchstens ein Bild je Bildschirmtakt, auch wenn die Maus öfter meldet
+let wartet = false;
+function zeichne() {
+  if (wartet) return;
+  wartet = true;
+  requestAnimationFrame(() => { wartet = false; tisch.visible = kamera.position.z > 0; renderer.render(szene, kamera); });
+}
 new ResizeObserver(() => {
   const { clientWidth: b, clientHeight: h } = flaeche;
   renderer.setSize(b, h);
@@ -52,6 +56,21 @@ function reihenName(i) {
 }
 const lochName = (spalte, reihe) => reihenName(reihe) + (spalte + 1);
 
+/** Streifen und Schild an der Kante, an der der Schweißer steht */
+const arbeitsseite = new THREE.Group();
+szene.add(arbeitsseite);
+function zeichneKante() {
+  leere(arbeitsseite);
+  const { L, B } = mass, k = $('kante').value, lang = k === 'vorn' || k === 'hinten';
+  const n = new THREE.Mesh(new THREE.BoxGeometry(lang ? L : 40, lang ? 40 : B, 8), new THREE.MeshBasicMaterial({ color: FARBE.wahl }));
+  n.position.set(...{ vorn: [L / 2, -24, -6], hinten: [L / 2, B + 24, -6], links: [-24, B / 2, -6], rechts: [L + 24, B / 2, -6] }[k]);
+  arbeitsseite.add(n);
+  const box = modell && gruppe.userData.lage ? new THREE.Box3().setFromObject(gruppe).getCenter(new THREE.Vector3()) : n.position;
+  const s = schild('Schweißer', 230);
+  s.position.set(lang ? box.x : n.position.x, lang ? n.position.y : box.y, 0).addScaledVector(new THREE.Vector3(...{ vorn: [0, -1, 0], hinten: [0, 1, 0], links: [-1, 0, 0], rechts: [1, 0, 0] }[k]), 60);
+  arbeitsseite.add(s);
+}
+
 function baueTisch() {
   tisch.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
   tisch.clear();
@@ -64,6 +83,7 @@ function baueTisch() {
   const m = new THREE.Matrix4();
   for (let j = 0, k = 0; j < mass.ny; j++) for (let i = 0; i < mass.nx; i++) loecher.setMatrixAt(k++, m.makeTranslation(rand + i * r, rand + j * r, 0.3));
   tisch.add(platte, loecher);
+  zeichneKante();
   lochMarke.scale.setScalar(d / 2);
 }
 
@@ -96,17 +116,17 @@ function verwerfeBloecke(text = '') {
   $('planHinweise').replaceChildren();
   $('planStatus').className = '';
   $('planStatus').textContent = text;
-  $('planen').disabled = false;
+  beende();
 }
 
-function schild(text) {
+function schild(text, breite = 128) {
   const c = document.createElement('canvas');
-  c.width = 128; c.height = 64;
+  c.width = breite; c.height = 64;
   const x = c.getContext('2d');
-  x.fillStyle = '#17262b'; x.beginPath(); x.roundRect(2, 2, 124, 60, 14); x.fill();
-  x.fillStyle = '#fff'; x.font = 'bold 40px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, 64, 34);
+  x.fillStyle = '#17262b'; x.beginPath(); x.roundRect(2, 2, breite - 4, 60, 14); x.fill();
+  x.fillStyle = '#fff'; x.font = 'bold 40px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, breite / 2, 34);
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, sizeAttenuation: false }));
-  sp.scale.set(0.036, 0.018, 1);
+  sp.scale.set(0.036 * breite / 128, 0.018, 1);
   sp.renderOrder = 5;
   return sp;
 }
@@ -121,11 +141,38 @@ async function rufe(pfad, daten) {
 }
 const meldung = (f) => (f instanceof TypeError ? 'Das Programm antwortet nicht. Ist das Programmfenster noch offen?' : f.message);
 
+let laeuft = 0;          // Startzeit der laufenden Berechnung, 0 = keine
+setInterval(async () => {
+  if (!laeuft) return;
+  const beginn = laeuft, sekunden = Math.round((Date.now() - laeuft) / 1000);
+  let text = '';
+  try { text = (await (await fetch('/api/stand')).json()).text; } catch { text = 'Das Programm antwortet nicht. Ist das Programmfenster noch offen?'; }
+  if (laeuft === beginn) $('schritt').textContent = `${text}${text ? ' · ' : ''}${sekunden} s`;
+}, 500);
+
+function beende() {
+  laeuft = 0;
+  $('rechnet').hidden = true;
+  $('planen').disabled = false;
+}
+
+async function brichAb() {
+  anfrageNr++;
+  beende();
+  $('planStatus').className = '';
+  $('planStatus').textContent = bloecke.length ? 'Abgebrochen. Zu sehen ist noch das vorige Ergebnis.' : 'Abgebrochen.';
+  $('export').disabled = !bloecke.length || bloecke.some((b) => b.fehler);
+  try { await rufe('/api/abbrechen', {}); } catch { /* Programm schon beendet */ }
+}
+
 /** liste = null: Vorschlag des Programms, sonst genau diese Blöcke rechnen */
 async function plane(liste = null) {
   const nr = ++anfrageNr, status = $('planStatus');
   status.className = '';
-  status.textContent = 'Blöcke werden berechnet …';
+  status.textContent = 'Wird berechnet …';
+  laeuft = Date.now();
+  $('schritt').textContent = '';
+  $('rechnet').hidden = false;
   $('planen').disabled = $('export').disabled = true;
   const einstellung = { raster: mass.r, rand: mass.rand, tisch_l: mass.L, tisch_b: mass.B };
   for (const id of MASSE) einstellung[id] = feld(id);
@@ -135,14 +182,14 @@ async function plane(liste = null) {
       id: modell.id, einstellung, artikel: $('artikel').value, revision: $('revision').value,
       matrix: [0, 1, 2].map((z) => [e[z], e[z + 4], e[z + 8], e[z + 12]]),
       lose: modell.teile.filter((t) => t.lose).map((t) => t.nr),
-      bauart: $('bauart').value, spanner: $('spanner').checked,
+      bauart: document.querySelector('[name=bauart]:checked').value, kante: $('kante').value, spanner: $('spanner').checked,
       bloecke: liste && liste.map(({ teil, s, mulde, schmal, spanner, seite, nurSeite, schluessel, raster }) => ({ teil, s, mulde, schmal, spanner, seite, nurSeite, schluessel, raster })),
     });
     if (nr !== anfrageNr) return;
     zeigeBloecke(d);
     const fehler = d.bloecke.filter((b) => b.fehler).length, anzahl = d.bloecke.reduce((n, b) => n + b.spannerlage.length, 0);
-    const was = d.negativ ? `Negativ aus ${d.bloecke.length} ${d.bloecke.length === 1 ? 'Stück' : 'Segmenten'}` : `${d.bloecke.length} Blöcke`;
-    const rat = d.negativ ? 'Bitte Bauart „Einzelne Blöcke“ wählen oder die Lage ändern.' : 'Bitte verschieben oder löschen.';
+    const was = d.negativ ? `Geschlossene Form aus ${d.bloecke.length} ${d.bloecke.length === 1 ? 'Stück' : 'Stücken'}` : `${d.bloecke.length} einzelne Blöcke`;
+    const rat = 'Bitte verschieben oder löschen.';
     status.className = fehler ? 'fehler' : '';
     status.textContent = was + (fehler ? `, davon ${fehler} mit Fehler. ${rat}` : `, ${anzahl} Schnellspanner. Sitz und Herausheben geprüft.`);
     $('export').disabled = fehler > 0 || !d.bloecke.length;
@@ -152,7 +199,7 @@ async function plane(liste = null) {
     status.textContent = meldung(f);
     if (bloecke.length) zeichneBlockliste();
   }
-  $('planen').disabled = false;
+  beende();
 }
 
 /** Vereinfachter Schnellspanner in Spannstellung: Fuß, Arm, Druckstück, Griff */
@@ -180,11 +227,16 @@ function zeichneSpanner({ kontakt, fuss, richtung }) {
 
 function zeigeBloecke(d) {
   leere(vorrichtung);
-  if (wahl?.startsWith('b')) wahl = null;
+  const alt = bloecke.find((b) => `b${b.nr}` === wahl);
   bloecke = d.bloecke;
+  if (wahl?.startsWith('b')) wahl = null;
+  // Der gerade bearbeitete Block bleibt gewählt, auch wenn er eine neue Nummer bekommt
+  const gleich = alt && bloecke.filter((b) => b.art === alt.art && b.teil === alt.teil && b.schluessel === alt.schluessel)
+    .sort((a, b) => Math.abs(a.s - alt.s) - Math.abs(b.s - alt.s))[0];
   bloecke.moeglich = d.negativ ? [] : d.moeglich;
   bloecke.negativ = d.negativ;
-  $('neu').hidden = d.negativ;
+  $('ergaenzen').hidden = d.negativ;
+  $('blockHilfe').textContent = d.negativ ? 'Die Stücke der geschlossenen Form lassen sich nicht einzeln ändern. Dafür oben „Einzelne Blöcke“ wählen.' : 'Zum Ändern einen Block in der Liste oder in der 3D-Ansicht anklicken.';
   leere(spanner);
   blockNetze = [];
   const bolzen = new THREE.MeshStandardMaterial({ color: 0xd9860a, roughness: 0.4, metalness: 0.4 });
@@ -212,6 +264,7 @@ function zeigeBloecke(d) {
   $('planHinweise').replaceChildren(...d.hinweise.map((h) => Object.assign(document.createElement('li'), { textContent: h })));
   $('vorrichtung').hidden = $('anzeige').hidden = false;
   zeichneBlockliste();
+  if (gleich) waehle(`b${gleich.nr}`);
   zeichne();
 }
 
@@ -219,7 +272,7 @@ function zeichneBlockliste() {
   $('bloecke').replaceChildren();
   for (const b of bloecke) {
     const t = modell.teile[b.teil - 1];
-    const zeilen = [b.art === 'segment' ? 'Segment des Negativs' : `${ART[b.art]} an ${t.nr} ${t.name}`];
+    const zeilen = [b.art === 'segment' ? 'Stück der geschlossenen Form' : `${ART[b.art]} an ${t.nr} ${t.name}`];
     if (b.spannerlage.length) zeilen.push(b.spannerlage.length === 1 ? 'mit Halter für Schnellspanner' : `mit Haltern für ${b.spannerlage.length} Schnellspanner`);
     if (b.masse) zeilen.push(`${b.masse.join(' × ')} mm, Vorschlag ${b.material}`);
     const li = eintrag('bloecke', `b${b.nr}`, `${blockName(b)}${b.loecher ? `  in Loch ${b.loecher.join(' + ')}` : ''}`, zeilen);
@@ -234,22 +287,24 @@ function zeichneBlockliste() {
       Object.assign(mulde, { type: 'checkbox', checked: b.mulde });
       mulde.onchange = () => { b.mulde = mulde.checked; plane(bloecke); };
       const l1 = document.createElement('label'), l2 = document.createElement('label');
-      l1.append('Lage ', ort, ' mm');
-      l2.append(mulde, ' Mulde');
+      l1.append('Abstand vom Rohranfang ', ort, ' mm');
+      l2.append(mulde, ' Griffmulde');
+      l2.title = 'Aussparung zum Greifen, damit du das Rohr herausheben kannst';
       const l3 = document.createElement('label'), schmal = document.createElement('input');
       Object.assign(schmal, { type: 'checkbox', checked: b.schmal });
       schmal.onchange = () => { b.schmal = schmal.checked; b.mulde = !b.schmal; b.raster = null; plane(bloecke); };
-      l3.append(schmal, ' schmal');
+      l3.append(schmal, ' schmaler Block');
+      l3.title = 'Nur 25 mm lang, wenn neben einer Naht wenig Platz ist';
       zeile.append(l1, l2, l3);
     }
     if (b.art !== 'anschlag') {
       const l = document.createElement('label'), k = document.createElement('input');
       Object.assign(k, { type: 'checkbox', checked: b.spanner });
       k.onchange = () => { b.spanner = k.checked; b.raster = null; plane(bloecke); };
-      l.append(k, ' Spanner');
+      l.append(k, ' Schnellspanner');
       zeile.append(l);
       if (b.spanner) {
-        const seite = Object.assign(document.createElement('button'), { textContent: 'Seite tauschen' });
+        const seite = Object.assign(document.createElement('button'), { textContent: 'Spanner auf andere Seite' });
         seite.onclick = () => { b.seite = -b.seite; b.nurSeite = true; b.raster = null; plane(bloecke); };
         zeile.append(seite);
       }
@@ -271,7 +326,7 @@ function zeichneBlockliste() {
 
 function ergaenze() {
   const t = modell.teile.find((x) => `t${x.nr}` === wahl && x.art === 'rohr');
-  if (!t) { $('planStatus').textContent = 'Bitte zuerst ein Rohr anklicken.'; return; }
+  if (!t) { $('planStatus').textContent = 'Bitte zuerst in der 3D-Ansicht ein Rohr anklicken.'; return; }
   // Mitte der größten Lücke auf einem geraden Stück
   const besetzt = bloecke.filter((b) => b.art === 'auflage' && b.teil === t.nr).map((b) => b.s);
   let start = 0, best = [-1, 0];
@@ -355,11 +410,14 @@ function lege() {
   const box = gedrehteBox(), g = box.getSize(new THREE.Vector3());
   const x = feld('lageX'), y = feld('lageY');
   gruppe.userData.lage = new THREE.Matrix4().makeTranslation(x - box.min.x, y - box.min.y, feld('hoehe') - box.min.z).multiply(drehung);
-  verwerfeBloecke(bloecke.length ? 'Lage geändert. Bitte die Vorrichtung neu vorschlagen.' : '');
+  verwerfeBloecke(bloecke.length ? 'Lage geändert. Bitte die Vorrichtung neu berechnen.' : '');
   hebe();
+  zeichneKante();
+  const tief = ['vorn', 'hinten'].includes($('kante').value) ? g.y : g.x;
   const passt = x >= 0 && y >= 0 && x + g.x <= mass.L && y + g.y <= mass.B;
   $('masse').textContent = `Größe in dieser Lage: ${zahl(g.x, 0)} × ${zahl(g.y, 0)} × ${zahl(g.z, 0)} mm. `
-    + (passt ? 'Passt auf den Tisch.' : 'Ragt über den Tisch hinaus.');
+    + (passt ? 'Passt auf den Tisch.' : 'Ragt über den Tisch hinaus!')
+    + (passt && tief > 700 ? ` Von der Arbeitskante aus ${zahl(tief / 10, 0)} cm tief, das ist weit zum Greifen.` : '');
   zeichne();
 }
 
@@ -369,14 +427,35 @@ function hebe() {
   zeichne();
 }
 
+/** Baugruppe an die gewählte Arbeitskante rücken */
+function rueckeAnKante() {
+  if (!modell) return;
+  const g = gedrehteBox().getSize(new THREE.Vector3()), k = $('kante').value, ab = feld('randabstand');
+  const lang = k === 'vorn' || k === 'hinten', frei = Math.max(0, (lang ? mass.L - g.x : mass.B - g.y) - 2 * ab);
+  // Links und rechts gelten aus Sicht des Schweißers, der auf den Tisch schaut
+  const p = +$('platz').value, anteil = k === 'vorn' || k === 'rechts' ? p : 1 - p;
+  const entlang = Math.round((ab + frei * anteil) / 5) * 5;
+  $('lageX').value = Math.round(lang ? entlang : k === 'links' ? ab : mass.L - g.x - ab);
+  $('lageY').value = Math.round(lang ? (k === 'vorn' ? ab : mass.B - g.y - ab) : entlang);
+  lege();
+}
+
+function wechsleKante() {
+  if (modell) {
+    // Die lange Seite der Baugruppe liegt an der Arbeitskante
+    const g = gedrehteBox().getSize(new THREE.Vector3()), lang = ['vorn', 'hinten'].includes($('kante').value);
+    if (lang ? g.y > g.x + 1 : g.x > g.y + 1) drehung.premultiply(new THREE.Matrix4().makeRotationZ(Math.PI / 2));
+    rueckeAnKante();
+    blick('schraeg');
+  }
+  zeichneKante();
+  zeichne();
+}
+
 function setzeVorschlag() {
   const [a, b, c] = modell.lage;
   drehung = new THREE.Matrix4().set(...a, 0, ...b, 0, ...c, 0, 0, 0, 0, 1);
-  const g = gedrehteBox().getSize(new THREE.Vector3());
-  const mitte = (l, w) => Math.max(0, Math.round((l - w) / 2 / mass.r) * mass.r);
-  $('lageX').value = mitte(mass.L, g.x);
-  $('lageY').value = mitte(mass.B, g.y);
-  lege();
+  wechsleKante();
 }
 
 function blick(art) {
@@ -384,12 +463,11 @@ function blick(art) {
   const m = box.getCenter(new THREE.Vector3()), radius = box.getSize(new THREE.Vector3()).length() / 2;
   const winkel = Math.min(kamera.fov, 2 * Math.atan(Math.tan(kamera.fov * Math.PI / 360) * kamera.aspect) * 180 / Math.PI);
   const weit = Math.max(200, radius / Math.sin(winkel * Math.PI / 360) * 0.9);
-  // "Oben" minimal gekippt, damit X am Bildschirm immer nach rechts zeigt
-  const richtung = { oben: [0, -0.0005, 1], vorn: [0, -1, 0.02] }[art] ?? [-0.45, -1, 0.75];
-  steuerung.target.copy(m);
-  kamera.position.copy(m).addScaledVector(new THREE.Vector3(...richtung).normalize(), weit);
-  steuerung.update();
-  zeichne();
+  // "Oben" und "Unten" minimal gekippt, damit X am Bildschirm immer waagerecht liegt
+  const seiten = { oben: [0, -0.0005, 1], unten: [0, -0.0005, -1], vorn: [0, -1, 0.02], hinten: [0, 1, 0.02], links: [-1, 0, 0.02], rechts: [1, 0, 0.02] };
+  // Schräg heißt: aus Sicht des Schweißers an seiner Kante
+  const schraeg = { vorn: [-0.45, -1, 0.75], hinten: [0.45, 1, 0.75], links: [-1, 0.45, 0.75], rechts: [1, -0.45, 0.75] }[$('kante').value];
+  steuerung.schaue(m, new THREE.Vector3(...(seiten[art] ?? schraeg)), weit);
 }
 
 /* ---------- Listen und Auswahl ---------- */
@@ -428,7 +506,7 @@ function baueListen() {
       const li = eintrag('formteile', `t${t.nr}`, `${t.nr}  ${t.name}`, [], t.hinweise);
       const l = document.createElement('label'), k = document.createElement('input');
       Object.assign(k, { type: 'checkbox', checked: t.lose });
-      k.onchange = () => { t.lose = k.checked; if (bloecke.length) verwerfeBloecke('Bitte die Vorrichtung neu vorschlagen.'); zeichne(); };
+      k.onchange = () => { t.lose = k.checked; if (bloecke.length) verwerfeBloecke('Bitte die Vorrichtung neu berechnen.'); zeichne(); };
       l.className = 'lose';
       l.append(k, ' loses Teil (z. B. Überwurfmutter)');
       li.append(l);
@@ -467,8 +545,12 @@ function ziele(e) {
   const r = renderer.domElement.getBoundingClientRect();
   strahl.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), kamera);
 }
+const steuerung = new Ansicht(kamera, renderer.domElement, (e) => {
+  ziele(e);
+  return strahl.intersectObjects([...(gruppe.visible ? netze : []), ...(vorrichtung.visible ? blockNetze : []), ...(tisch.visible ? [tisch.children[0]] : [])])[0]?.point ?? null;
+}, zeichne);
 let druck = null;
-renderer.domElement.addEventListener('pointerdown', (e) => { druck = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerdown', (e) => { druck = e.button === 0 ? [e.clientX, e.clientY] : null; });
 renderer.domElement.addEventListener('pointerup', (e) => {
   if (!druck || Math.hypot(e.clientX - druck[0], e.clientY - druck[1]) > 4) return;
   ziele(e);
@@ -517,11 +599,14 @@ addEventListener('drop', (e) => { e.preventDefault(); $('ablage').classList.remo
 for (const k of document.querySelectorAll('[data-dreh]')) k.onclick = () => {
   const achse = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[k.dataset.dreh];
   drehung.premultiply(new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(...achse), Math.PI / 2));
-  lege();
+  rueckeAnKante();
 };
 for (const k of document.querySelectorAll('[data-blick]')) k.onclick = () => blick(k.dataset.blick);
 for (const id of ['lageX', 'lageY', 'hoehe']) $(id).oninput = lege;
-for (const id of ['tischL', 'tischB', 'raster', 'bohrung', 'rand']) $(id).onchange = () => { baueTisch(); lege(); };
+for (const id of ['platz', 'randabstand']) $(id).onchange = () => { rueckeAnKante(); blick('schraeg'); };
+$('kante').onchange = wechsleKante;
+$('abbrechen').onclick = brichAb;
+for (const id of ['tischL', 'tischB', 'raster', 'bohrung', 'rand']) $(id).onchange = () => { baueTisch(); if (modell) rueckeAnKante(); else zeichne(); };
 $('vorschlag').onclick = setzeVorschlag;
 $('planen').onclick = () => plane();
 $('neu').onclick = ergaenze;
@@ -529,8 +614,8 @@ $('export').onclick = speichere;
 $('heben').oninput = hebe;
 $('zeigeRohre').onchange = (e) => { gruppe.visible = e.target.checked; zeichne(); };
 $('zeigeBloecke').onchange = (e) => { vorrichtung.visible = e.target.checked; zeichne(); };
-for (const id of [...MASSE, 'artikel', 'revision']) $(id).onchange = () => { if (bloecke.length) plane(bloecke.negativ ? null : bloecke); };
-for (const id of ['bauart', 'spanner']) $(id).onchange = () => { if (bloecke.length) plane(); };
+for (const id of [...MASSE, 'artikel', 'revision']) $(id).onchange = () => { if (bloecke.length || laeuft) plane(bloecke.length && !bloecke.negativ ? bloecke : null); };
+for (const e of [...document.querySelectorAll('[name=bauart]'), $('spanner')]) e.onchange = () => { if (bloecke.length || laeuft) plane(); };
 $('zeigeSpanner').onchange = (e) => { spanner.visible = e.target.checked; zeichne(); };
 
 baueTisch();

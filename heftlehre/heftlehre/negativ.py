@@ -182,7 +182,7 @@ class Negativ(Planer):
         passt = lambda ps: (np.ptp(np.vstack([[p0, p1], *[[p - steg, p + steg] for p in ps]]), axis=0) <= e.druck_xy).all()
         paare = [(np.linalg.norm(p - q), n, m) for n, (_, p) in enumerate(frei) for m, (_, q) in enumerate(frei[:n]) if passt([p, q])]
         if not paare:
-            b.fehler = "Segment passt nicht in den Drucker oder findet keine zwei freien Tischlöcher."
+            b.fehler = "Ein Stück passt nicht in den Drucker oder findet keine zwei freien Tischlöcher."
             b.fuss = huelle(np.vstack([[p0, p1, (p0[0], p1[1]), (p1[0], p0[1])]]))
             return b
         _, n, m = max(paare)
@@ -204,12 +204,15 @@ class Negativ(Planer):
 
     def baue(self, zeilen=(), speicher=None):
         e = self.e
+        if any(b.fehler for b in self.bloecke):       # nichts bauen, was am Ende doch nicht passt
+            for nr, b in enumerate(self.bloecke, 1):
+                b.nr = nr
+            return
         for z in self.rippen:
             z["formen"], z["nuten"] = _rippe(z, e)
         for nr, b in enumerate(self.bloecke, 1):
             b.nr = nr
-            if b.fehler:
-                continue
+            self.melde(f"Baue Stück {nr} von {len(self.bloecke)} der geschlossenen Form")
             lo, hi = b.lo + FUGE, b.hi - FUGE
             hier = lambda risse: any(len(beschneide(p, lo, hi)) for p in risse)
             elemente = [x for x in self.elemente if hier(x.grundrisse(e))]
@@ -293,11 +296,11 @@ def _rippe(z, e):
 
 
 def _kreis(z):
-    """Mittelpunkt, Drehachse und Winkel eines Bogens aus Anfang, Mitte, Ende."""
+    """Mittelpunkt, Drehachse und Winkel eines Bogens aus Anfang, einem Zwischenpunkt und Ende."""
     a, m, b = z["a"], z["m"], z["b"]
     u, v = m - a, b - a
     k = np.cross(u, v)
     mitte = a + (np.cross(k, u) * (v @ v) + np.cross(v, k) * (u @ u)) / (2 * (k @ k))
-    halb = 2 * math.asin(min(1, np.linalg.norm(m - a) / (2 * np.linalg.norm(a - mitte))))
     k = k / np.linalg.norm(k)
-    return mitte, k, 2 * halb
+    ra, rb = a - mitte, b - mitte
+    return mitte, k, math.atan2(k @ np.cross(ra, rb), ra @ rb) % (2 * math.pi)
